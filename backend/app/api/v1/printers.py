@@ -1185,8 +1185,32 @@ async def cancel_printer(
     session: Session = Depends(get_session),
 ) -> dict:
     printer_rbac.require_printer_role(
-        session, current_user, printer_id, PrinterRole.CONTROL
+        session, current_user, printer_id, PrinterRole.PRINT
     )
+    if not current_user.is_superuser:
+        active_jobs = session.exec(
+            select(PrintJob).where(
+                PrintJob.printer_id == printer_id,
+                live(PrintJob),
+                PrintJob.state.in_([
+                    PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED
+                ]),
+            )
+        ).all()
+        if len(active_jobs) != 1 or active_jobs[0].requested_by != current_user.id:
+            raise HTTPException(status_code=403, detail="print_job_not_owned")
+        printer = get_or_404(session, Printer, printer_id, "printer_not_found")
+        provider = _provider_client(request, printer)
+        try:
+            status = await provider.query_status()
+        except ProviderError as exc:
+            raise HTTPException(status_code=502, detail=exc.code) from exc
+        stats = status.get("result", {}).get("status", {}).get("print_stats", {})
+        if (
+            stats.get("filename") != active_jobs[0].remote_filename
+            or stats.get("state") not in {"printing", "paused"}
+        ):
+            raise HTTPException(status_code=409, detail="print_job_identity_mismatch")
     return await _printer_control(request, printer_id, session, "cancel")
 
 
