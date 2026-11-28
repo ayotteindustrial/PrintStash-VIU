@@ -33,7 +33,7 @@ from app.api.command_actor import CommandActor, command_session, require_command
 from app.api.command_execution import bounded_command
 from app.core.config import settings
 from app.core.http import get_or_404
-from app.core.security import require_auth, require_user, require_superuser
+from app.core.security import require_auth, require_superuser, require_user
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
