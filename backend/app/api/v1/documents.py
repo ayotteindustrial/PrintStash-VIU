@@ -306,7 +306,7 @@ def list_document_trash(
 @router.post("/{document_id}/restore", response_model=DocumentRead)
 def restore_trashed_document(
     document_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
 ) -> DocumentRead:
@@ -431,7 +431,7 @@ def update_document(
     document_id: int,
     response: Response,
     payload: DocumentUpdate,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
@@ -466,7 +466,7 @@ def update_document(
 )
 def delete_document(
     document_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
 ) -> Response:
