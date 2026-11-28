@@ -281,7 +281,7 @@ class TestMachineControl:
         response = _post(client, printer, headers, action, body)
 
         assert response.status_code == 403
-        assert response.json()["detail"] == "printer_permission_denied"
+        assert response.json()["detail"] == "admin_required"
 
     @pytest.mark.parametrize(("action", "body"), COMMANDS)
     def test_read_scope_cannot_operate_machine(
