@@ -645,8 +645,16 @@ function PrinterDetailView({
 
   const bambu = printer.provider === "bambu_lan";
   const availability = printerControlAvailability(printer, snapshot, telemetry === "live");
-  const activeJobs = jobs.filter((job) => job.printer_id === printerId && ["started", "printing", "paused"].includes(job.state));
-  const canCancel = !!user?.is_superuser || (printer.access.can_print && user?.id != null && activeJobs.length === 1 && activeJobs[0].requested_by === user.id && activeJobs[0].remote_filename === ps?.filename);
+  const activeJobs = jobs.filter(
+    (job) => job.printer_id === printerId && ["started", "printing", "paused"].includes(job.state),
+  );
+  const canCancel =
+    !!user?.is_superuser ||
+    (printer.access.can_print &&
+      user?.id != null &&
+      activeJobs.length === 1 &&
+      activeJobs[0].requested_by === user.id &&
+      activeJobs[0].remote_filename === ps?.filename);
   const commandsBusy = machineBusy !== null || emergencyStopBusy;
   const connectionLabel =
     telemetry === "live"
