@@ -1149,7 +1149,7 @@ async def _printer_control(
 async def pause_printer(
     printer_id: int,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     printer_rbac.require_printer_role(
@@ -1165,7 +1165,7 @@ async def pause_printer(
 async def resume_printer(
     printer_id: int,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     printer_rbac.require_printer_role(
@@ -1246,7 +1246,7 @@ async def set_printer_temperature(
     printer_id: int,
     payload: SetTemperature,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     printer_rbac.require_printer_role(
@@ -1266,7 +1266,7 @@ async def home_printer(
     printer_id: int,
     payload: HomeAxes,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     axes = tuple(MotionAxis(axis) for axis in payload.axes) if payload.axes else ()
@@ -1306,7 +1306,7 @@ async def jog_printer(
     printer_id: int,
     payload: JogPrinter,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     return await _machine_control(
@@ -1327,7 +1327,7 @@ async def extrude_filament(
     printer_id: int,
     payload: ExtrudeFilament,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     return await _machine_control(
@@ -1348,7 +1348,7 @@ async def tune_printer(
     printer_id: int,
     payload: TunePrinter,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     return await _machine_control(
@@ -1472,7 +1472,7 @@ async def delete_file_on_printer(
     printer_id: int,
     printer_file_id: int,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> List[PrinterFileRead]:
     printer_rbac.require_printer_role(
