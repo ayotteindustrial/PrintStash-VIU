@@ -136,6 +136,7 @@ async def send_to_printer(
         remote_name += ".gcode"
 
     job = PrintJob(
+        requested_by=current_user.id,
         printer_id=printer_id,
         file_id=f.id,  # type: ignore[arg-type]
         model_id=f.model_id,
