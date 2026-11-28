@@ -226,6 +226,8 @@ def _require_queue_job_role(
     job = session.get(PrintJob, job_id)
     if job is None or job.deleted_at is not None or job.dedupe_absorbed_at is not None:
         raise HTTPException(status_code=404, detail="queue_job_not_found")
+    if not current_user.is_superuser and job.requested_by != current_user.id:
+        raise HTTPException(status_code=403, detail="print_job_not_owned")
     if job.printer_id is None:
         if current_user.is_superuser:
             return job
