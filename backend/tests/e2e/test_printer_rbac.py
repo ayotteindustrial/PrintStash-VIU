@@ -49,4 +49,4 @@ class TestPrinter:
         assert print_attempt.status_code == 404
         assert print_attempt.json()["detail"] == "file_not_found"
         assert control_attempt.status_code == 403
-        assert control_attempt.json()["detail"] == "printer_permission_denied"
+        assert control_attempt.json()["detail"] == "admin_required"
