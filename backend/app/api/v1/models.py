@@ -950,7 +950,7 @@ def patch_model_provenance(
     source_id: int,
     response: Response,
     payload: ModelProvenancePatch,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> ModelProvenanceRead:
@@ -1108,7 +1108,7 @@ def reset_model_cover(
 @router.get("/{model_id}/related-profiles", response_model=RelatedProfilesRead)
 def get_related_profiles(
     model_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> RelatedProfilesRead:
     _require_model_role(session, current_user, model_id, CollectionRole.VIEW)
@@ -1135,7 +1135,7 @@ def _provenance_source_or_404(
 def get_model_source_cover(
     model_id: int,
     source_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> ModelSourceCoverRead:
     _require_model_role(session, current_user, model_id, CollectionRole.VIEW)
@@ -1151,7 +1151,7 @@ def stream_model_source_cover(
     model_id: int,
     source_id: int,
     position: int = Query(default=0, ge=0),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> Response:
     _require_model_role(session, current_user, model_id, CollectionRole.VIEW)
@@ -1234,7 +1234,7 @@ def put_model_source_cover(
 def delete_model_source_cover(
     model_id: int,
     source_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> Response:
@@ -1438,7 +1438,7 @@ def get_model_print_jobs(
 def get_artifact_outcomes(
     model_id: int,
     file_id: List[int] = Query(..., min_length=1, max_length=2),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> List[ArtifactOutcomeRead]:
     _require_model_role(session, current_user, model_id, CollectionRole.VIEW)
@@ -1593,7 +1593,7 @@ async def import_print_jobs_from_printer(
 )
 def batch_move_models(
     payload: ModelBatchMove,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
     edit_contract: str | None = Header(
         default=None, alias="X-PrintStash-Edit-Contract"
@@ -1627,7 +1627,7 @@ def batch_move_models(
 )
 def batch_tag_models(
     payload: ModelBatchTags,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
     edit_contract: str | None = Header(
         default=None, alias="X-PrintStash-Edit-Contract"
@@ -1649,7 +1649,7 @@ def batch_tag_models(
 )
 def batch_set_revision_labels(
     payload: RevisionBatchLabels,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> RevisionBatchResult:
     return model_commands.batch_set_revision_labels(
@@ -1669,7 +1669,7 @@ def batch_set_revision_labels(
 )
 def batch_delete_models(
     payload: ModelBatchDelete,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> ModelBatchResult:
     return model_commands.batch_delete_models(
@@ -1687,7 +1687,7 @@ def update_model(
     model_id: int,
     response: Response,
     payload: ModelUpdate,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> ModelRead:
@@ -1720,7 +1720,7 @@ def update_file_revision(
     model_id: int,
     file_id: int,
     payload: FileRevisionUpdate,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> ModelRead:
     model_commands.update_file_revision(
@@ -1743,7 +1743,7 @@ def replace_file_tags(
     model_id: int,
     file_id: int,
     payload: TagSetUpdate,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> ModelRead:
     model_commands.replace_file_tags(
@@ -1780,7 +1780,7 @@ def _editable_source_file(
 def trash_source_file(
     model_id: int,
     file_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> ModelRead:
     model, file_row = _editable_source_file(session, current_user, model_id, file_id)
@@ -1805,7 +1805,7 @@ def trash_source_file(
 def restore_source_file_route(
     model_id: int,
     file_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> ModelRead:
     model, file_row = _editable_source_file(session, current_user, model_id, file_id)
@@ -1834,7 +1834,7 @@ def restore_source_file_route(
 def delete_file_revision(
     model_id: int,
     file_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> ModelRead:
     try:
@@ -1859,7 +1859,7 @@ def delete_file_revision(
 )
 def restore_model(
     model_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> ModelRead:
     m = session.get(Model, model_id)
@@ -1884,7 +1884,7 @@ def restore_model(
 def purge_model(
     model_id: int,
     confirm_storage_risk: bool = Query(False),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> TrashPurgeRead:
     m = session.get(Model, model_id)
@@ -1933,7 +1933,7 @@ def purge_model(
 )
 def delete_model(
     model_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> Response:
     m = _require_model_role(session, current_user, model_id, CollectionRole.EDIT)
