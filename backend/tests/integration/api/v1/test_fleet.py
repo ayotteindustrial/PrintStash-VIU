@@ -1477,7 +1477,7 @@ class TestPatchQueueJob:
         )
 
         assert resp.status_code == 403
-        assert resp.json()["detail"] == "printer_permission_denied"
+        assert resp.json()["detail"] == "print_job_not_owned"
 
 
 class TestDeleteQueueJob:
