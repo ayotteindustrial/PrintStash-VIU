@@ -393,7 +393,8 @@ function ModelDetailPresentation({
     toolpathControls.current = controls;
     setToolpathReady(controls !== null);
   }, []);
-  const canEditModel = model.effective_role === "edit" || model.effective_role === "admin";
+  const canUploadRevision = model.effective_role === "edit" || model.effective_role === "admin";
+  const canEditModel = !!user?.is_superuser && canUploadRevision;
   useEffect(() => {
     if (!canEditModel) editLifetime.current += 1;
   }, [canEditModel]);
@@ -901,7 +902,7 @@ function ModelDetailPresentation({
   }, [printerFiles]);
 
   function requestAddRevision() {
-    if (!auth.isAuthenticated || !canEditModel) {
+    if (!auth.isAuthenticated || !canUploadRevision) {
       auth.showAuthRequiredToast();
       return;
     }
@@ -1693,7 +1694,7 @@ function ModelDetailPresentation({
                         openSection("settings");
                       }}
                       onAddRevision={
-                        canEditModel && auth.isAuthenticated ? requestAddRevision : undefined
+                        canUploadRevision && auth.isAuthenticated ? requestAddRevision : undefined
                       }
                       onFiles={() => openSection("files")}
                     />
@@ -1747,7 +1748,7 @@ function ModelDetailPresentation({
                     canEdit={canEditModel && auth.isAuthenticated}
                     admin={canViewPrinters}
                     onAddRevision={
-                      canEditModel && auth.isAuthenticated ? requestAddRevision : undefined
+                      canUploadRevision && auth.isAuthenticated ? requestAddRevision : undefined
                     }
                     onFiles={() => openSection("files")}
                   />
@@ -1864,6 +1865,7 @@ function ModelDetailPresentation({
                     printerFilesByFileId={printerFilesByFileId}
                     onModel={setModel}
                     onAddRevision={requestAddRevision}
+                    canUpload={canUploadRevision}
                     canEdit={canEditModel}
                   />
                 )}
@@ -1942,7 +1944,7 @@ function ModelDetailPresentation({
                     revisionFilter={historyRevisionId}
                     onRevisionFilter={setHistoryRevisionId}
                     onAddRevision={
-                      canEditModel && auth.isAuthenticated ? requestAddRevision : undefined
+                      canUploadRevision && auth.isAuthenticated ? requestAddRevision : undefined
                     }
                     onOpenRevision={(fileId) => {
                       setRevisionSelection({ modelId: model.id, fileId });
