@@ -1024,6 +1024,7 @@ async def start_printer_file(
         file_id, model_id = ensure_unattributed_artifact(session)
 
     job = PrintJob(
+        requested_by=current_user.id,
         printer_id=printer_id,
         file_id=file_id,
         model_id=model_id,
