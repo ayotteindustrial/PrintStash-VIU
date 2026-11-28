@@ -114,7 +114,7 @@ class TestPrinterRbac:
         response = client.post(f"/api/v1/printers/{printer.id}/pause", headers=headers)
 
         assert response.status_code == 403
-        assert response.json()["detail"] == "printer_permission_denied"
+        assert response.json()["detail"] == "admin_required"
 
     def test_print_role_passes_printer_gate_but_not_control_gate(
         self, client: TestClient, db_session: Session
@@ -138,7 +138,7 @@ class TestPrinterRbac:
         assert send_response.json()["detail"] == "file_not_found"
         assert control_response.status_code == 403
 
-    def test_control_role_can_pause_printer(
+    def test_control_role_cannot_pause_printer(
         self, client: TestClient, db_session: Session
     ) -> None:
         printer = build_printer(
@@ -156,8 +156,8 @@ class TestPrinterRbac:
                 f"/api/v1/printers/{printer.id}/pause", headers=headers
             )
 
-        assert response.status_code == 200
-        pause.assert_awaited_once()
+        assert response.status_code == 403
+        pause.assert_not_called()
 
     @pytest.mark.parametrize(
         "connection_update",
