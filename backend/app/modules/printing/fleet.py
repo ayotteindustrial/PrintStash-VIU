@@ -905,15 +905,16 @@ def update_queue_job(
 
 
 def delete_queue_job(session: Session, job_id: int, current_user: User) -> PrintJob:
-    """Remove a not-yet-dispatched job without fabricating cancelled history."""
+    """Cancel a queued job; retain its history for non-staff actors."""
     job = _queued_job(session, job_id)
     priority = job.priority
     now = utcnow()
     job.state = PrintJobState.CANCELLED
     job.finished_at = now
     job.blocked_reason = None
-    job.deleted_at = now
-    job.deleted_by = current_user.id
+    if current_user.is_superuser:
+        job.deleted_at = now
+        job.deleted_by = current_user.id
     job.updated_by = current_user.id
     job.updated_at = now
     session.add(job)
