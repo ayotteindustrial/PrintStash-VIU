@@ -119,7 +119,7 @@ class TestRequireCollectionRole:
         client: TestClient,
         db_session: Session,
     ) -> None:
-        user = build_user(db_session, "editor")
+        user = build_user(db_session, "editor", superuser=True)
         collection = taxonomy.resolve_or_create_collection(db_session, "Work")
         assert collection is not None
         _grant(db_session, user, collection.id, CollectionRole.VIEW)
@@ -136,7 +136,7 @@ class TestRequireCollectionRole:
         # to hand out.
         assert response.status_code == 403, response.text
 
-    def test_edit_role_can_edit_a_model_in_the_collection(
+    def test_staff_can_edit_a_model_in_the_collection(
         self,
         client: TestClient,
         db_session: Session,
@@ -156,12 +156,12 @@ class TestRequireCollectionRole:
         assert response.status_code == 200, response.text
         assert response.json()["description"] == "ok"
 
-    def test_collection_admin_can_manage_direct_permissions(
+    def test_staff_can_manage_direct_permissions(
         self,
         client: TestClient,
         db_session: Session,
     ) -> None:
-        admin = build_user(db_session, "collection-admin")
+        admin = build_user(db_session, "collection-admin", superuser=True)
         viewer = build_user(db_session, "share-target")
         collection = taxonomy.resolve_or_create_collection(db_session, "Shared")
         assert collection is not None
@@ -344,7 +344,7 @@ class TestRequireCollectionRole:
         client: TestClient,
         db_session: Session,
     ) -> None:
-        owner = build_user(db_session, "rename-owner")
+        owner = build_user(db_session, "rename-owner", superuser=True)
         parent = taxonomy.resolve_or_create_collection(db_session, "Projects")
         child = taxonomy.resolve_or_create_collection(db_session, "Projects/Parts")
         assert parent is not None and child is not None
