@@ -700,22 +700,26 @@ function PrinterDetailView({
         <div className="flex flex-wrap items-center gap-2">
           {activeState ? (
             <>
-              {activeState === "printing" && user?.is_superuser && printer.capabilities.can_pause && (
-                <ControlButton
-                  onClick={printControl.pause}
-                  disabled={!availability.connected || commandsBusy}
-                  icon={Pause}
-                  label={uiText("Pause")}
-                />
-              )}
-              {activeState === "paused" && user?.is_superuser && printer.capabilities.can_resume && (
-                <ControlButton
-                  onClick={printControl.resume}
-                  disabled={!availability.connected || commandsBusy}
-                  icon={Play}
-                  label={uiText("Resume")}
-                />
-              )}
+              {activeState === "printing" &&
+                user?.is_superuser &&
+                printer.capabilities.can_pause && (
+                  <ControlButton
+                    onClick={printControl.pause}
+                    disabled={!availability.connected || commandsBusy}
+                    icon={Pause}
+                    label={uiText("Pause")}
+                  />
+                )}
+              {activeState === "paused" &&
+                user?.is_superuser &&
+                printer.capabilities.can_resume && (
+                  <ControlButton
+                    onClick={printControl.resume}
+                    disabled={!availability.connected || commandsBusy}
+                    icon={Play}
+                    label={uiText("Resume")}
+                  />
+                )}
               {canCancel && printer.capabilities.can_cancel && (
                 <ControlButton
                   onClick={printControl.cancel}

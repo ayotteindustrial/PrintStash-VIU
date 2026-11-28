@@ -119,7 +119,7 @@ class TestRequireCollectionRole:
         client: TestClient,
         db_session: Session,
     ) -> None:
-        user = build_user(db_session, "editor", superuser=True)
+        user = build_user(db_session, "editor")
         collection = taxonomy.resolve_or_create_collection(db_session, "Work")
         assert collection is not None
         _grant(db_session, user, collection.id, CollectionRole.VIEW)
@@ -141,7 +141,7 @@ class TestRequireCollectionRole:
         client: TestClient,
         db_session: Session,
     ) -> None:
-        user = build_user(db_session, "editor")
+        user = build_user(db_session, "editor", superuser=True)
         collection = taxonomy.resolve_or_create_collection(db_session, "Work")
         assert collection is not None
         _grant(db_session, user, collection.id, CollectionRole.EDIT)

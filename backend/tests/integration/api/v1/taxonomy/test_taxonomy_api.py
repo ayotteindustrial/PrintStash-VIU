@@ -326,7 +326,7 @@ class TestMoveCollection:
             headers=bearer(user),
         )
         assert resp.status_code == 403
-        assert resp.json()["detail"] == "root_collection_admin_required"
+        assert resp.json()["detail"] == "admin_required"
 
     def test_move_no_op_returns_current(
         self, client: TestClient, db_session: Session, auth_headers: dict[str, str]

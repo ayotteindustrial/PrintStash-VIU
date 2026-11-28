@@ -26,7 +26,12 @@ from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.core.http import get_or_404
 from app.core.logging import get_logger
-from app.core.security import get_current_user, require_auth, require_superuser, require_user
+from app.core.security import (
+    get_current_user,
+    require_auth,
+    require_superuser,
+    require_user,
+)
 from app.db.models import (
     ArtifactMaterialRequirement,
     CollectionRole,

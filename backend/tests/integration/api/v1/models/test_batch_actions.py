@@ -11,9 +11,9 @@ batch names tags, and both are created on demand — so a batch that fails must 
 empty destination collection or an unused tag behind as evidence of an operation that
 never happened.
 
-The refusal codes are load-bearing in the same way as the single-model PATCH: `404
-model_not_found` when an id is not there at all, `403 root_collection_admin_required` for
-the root, `403 collection_permission_denied` for a collection the user may not use.
+VIU batch mutations require staff. Collection editors receive `403 admin_required`
+before per-model or destination checks; authorized staff still receive
+`404 model_not_found` for missing models and retain all-or-nothing writes.
 """
 
 from __future__ import annotations
@@ -105,7 +105,7 @@ class TestBatchMove:
         collection_named,
         model_in,
     ) -> None:
-        user = make_user("mover")
+        user = make_user("mover", superuser=True)
         source = collection_named("Source")
         dest = collection_named("Dest")
         grant_role(user, source, CollectionRole.EDIT)
@@ -133,7 +133,7 @@ class TestBatchMove:
         collection_named,
         model_in,
     ) -> None:
-        user = make_user("move-reporter")
+        user = make_user("move-reporter", superuser=True)
         source = collection_named("Source")
         dest = collection_named("Dest")
         grant_role(user, source, CollectionRole.EDIT)
@@ -261,7 +261,7 @@ class TestBatchMove:
         )
 
         assert response.status_code == 403, response.text
-        assert response.json()["detail"] == "root_collection_admin_required"
+        assert response.json()["detail"] == "admin_required"
 
     def test_refuses_to_move_a_model_out_of_the_root_for_a_collection_editor(
         self,
@@ -286,7 +286,7 @@ class TestBatchMove:
         # A model at the root belongs to whoever owns the root, whatever rights
         # the caller has on the destination.
         assert response.status_code == 403, response.text
-        assert response.json()["detail"] == "root_collection_admin_required"
+        assert response.json()["detail"] == "admin_required"
 
     def test_refuses_a_destination_that_does_not_exist_for_a_collection_editor(
         self, client: TestClient, make_user, headers_for, make_model
@@ -301,7 +301,7 @@ class TestBatchMove:
         )
 
         assert response.status_code == 403, response.text
-        assert response.json()["detail"] == "collection_permission_denied"
+        assert response.json()["detail"] == "admin_required"
 
     def test_refuses_the_whole_request_when_one_id_does_not_exist(
         self, client: TestClient, db_session: Session, auth_headers, model_in
@@ -504,7 +504,7 @@ class TestBatchRevisionLabels:
         model_in,
         revision,
     ) -> None:
-        user = make_user("revision-editor")
+        user = make_user("revision-editor", superuser=True)
         collection = collection_named("Revisions")
         grant_role(user, collection, CollectionRole.EDIT)
         model = model_in("Revision Model", collection.id)

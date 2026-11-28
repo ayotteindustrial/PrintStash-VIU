@@ -1553,18 +1553,23 @@ class TestModelDocuments:
         assert (
             client.get(path, headers=headers).json()["collection_id"] == destination.id
         )
+        assert client.put(
+            path, json={"name": "Student edit"}, headers=headers
+        ).status_code == 403
         assert (
             client.put(
-                path, json={"name": "Assembly guide"}, headers=headers
+                path, json={"name": "Assembly guide"}, headers=admin_headers
             ).status_code
             == 200
         )
-        assert client.delete(path, headers=headers).status_code == 204
+        assert client.delete(path, headers=headers).status_code == 403
+        assert client.delete(path, headers=admin_headers).status_code == 204
         assert [
             item["id"]
             for item in client.get("/api/v1/documents/trash", headers=headers).json()
         ] == [doc_id]
-        assert client.post(f"{path}/restore", headers=headers).status_code == 200
+        assert client.post(f"{path}/restore", headers=headers).status_code == 403
+        assert client.post(f"{path}/restore", headers=admin_headers).status_code == 200
         assert client.get(f"{path}/file", headers=headers).content == PDF_BYTES
 
     def test_model_document_visibility_lifecycle(
