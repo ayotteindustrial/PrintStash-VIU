@@ -45,7 +45,7 @@ const mainItems: NavItem[] = [
 ];
 
 const utilityItems: NavItem[] = [
-  { id: "printers", href: "/printers", labelKey: "nav.printers", icon: Printer3D, adminOnly: true },
+  { id: "printers", href: "/printers", labelKey: "nav.printers", icon: Printer3D },
   { id: "profiles", href: "/profiles", labelKey: "nav.profiles", icon: SlidersHorizontal },
   {
     id: "trash",
