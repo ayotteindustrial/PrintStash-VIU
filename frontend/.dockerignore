@@ -2,6 +2,5 @@
 **/node_modules
 .pnpm-store
 npm-debug.log*
-# Real-backend browser suites import the extension from outside this context;
-# the image typecheck cannot resolve them and the SPA never ships them.
-tests/e2e-real
+# Standalone test suites are checked in CI, not shipped in the image.
+tests/
