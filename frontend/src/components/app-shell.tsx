@@ -121,7 +121,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       !loading &&
       user &&
       !user.is_superuser &&
-      (pathname.startsWith("/printers") || pathname.startsWith("/statistics"))
+      pathname.startsWith("/statistics")
     ) {
       router.replace("/");
     }
