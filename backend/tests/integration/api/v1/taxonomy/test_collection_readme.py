@@ -43,15 +43,14 @@ def _set_thumb_root(path: Path) -> None:
     _overlay["thumb_dir"] = path
 
 
-def _editable_collection(session: Session, tmp_path: Path):
+def _editable_collection(session: Session, tmp_path: Path, *, staff: bool = False):
     """A collection plus the headers of a user who may edit it.
 
-    `EDIT` rather than admin, so these tests keep proving the endpoints are reachable
-    on the role the UI actually grants a collaborator.
+    Image uploads retain collection EDIT access; metadata writes require staff.
     """
     _set_thumb_root(tmp_path / "thumbs")
     collection = taxonomy.resolve_or_create_collection(session, "Brackets")
-    editor = build_user(session, "editor")
+    editor = build_user(session, "editor", superuser=staff)
     _grant(session, editor, collection.id, CollectionRole.EDIT)
     return collection, bearer(editor)
 
@@ -60,7 +59,7 @@ class TestCollectionReadme:
     def test_a_readme_reads_back_as_it_was_written(
         self, db_session: Session, client: TestClient, tmp_path: Path
     ) -> None:
-        collection, headers = _editable_collection(db_session, tmp_path)
+        collection, headers = _editable_collection(db_session, tmp_path, staff=True)
 
         put = client.put(
             f"/api/v1/collections/{collection.id}/readme",
@@ -152,7 +151,7 @@ class TestCollectionCoverImage:
     def test_uploaded_image_can_cover_an_empty_collection(
         self, db_session: Session, client: TestClient, tmp_path: Path
     ) -> None:
-        collection, headers = _editable_collection(db_session, tmp_path)
+        collection, headers = _editable_collection(db_session, tmp_path, staff=True)
         upload = client.post(
             f"/api/v1/collections/{collection.id}/images",
             files={"file": ("cover.png", _PNG, "image/png")},
@@ -180,7 +179,7 @@ class TestCollectionCoverImage:
     def test_missing_image_does_not_change_the_cover(
         self, db_session: Session, client: TestClient, tmp_path: Path
     ) -> None:
-        collection, headers = _editable_collection(db_session, tmp_path)
+        collection, headers = _editable_collection(db_session, tmp_path, staff=True)
         url = f"/api/v1/collections/{collection.id}/cover"
 
         response = client.put(
@@ -208,7 +207,7 @@ class TestHasReadme:
     def test_the_list_flags_a_collection_with_a_readme(
         self, db_session: Session, client: TestClient, tmp_path: Path
     ) -> None:
-        collection, headers = _editable_collection(db_session, tmp_path)
+        collection, headers = _editable_collection(db_session, tmp_path, staff=True)
         client.put(
             f"/api/v1/collections/{collection.id}/readme",
             json={"readme": "# Notes"},
@@ -227,7 +226,7 @@ class TestHasReadme:
     def test_emptying_the_readme_clears_the_flag(
         self, db_session: Session, client: TestClient, tmp_path: Path
     ) -> None:
-        collection, headers = _editable_collection(db_session, tmp_path)
+        collection, headers = _editable_collection(db_session, tmp_path, staff=True)
         url = f"/api/v1/collections/{collection.id}/readme"
         client.put(url, json={"readme": "# Notes"}, headers=headers)
 

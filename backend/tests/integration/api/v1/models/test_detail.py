@@ -1,12 +1,8 @@
 """Reading one model and editing it: name, description, tags, collection, source URL.
 
-The interesting half of the PATCH endpoint is where a model is allowed to *go*. Moving it
-into a collection someone can already edit is an ordinary edit; moving it to the **root**,
-or into a collection that does not exist yet (which creates it), are both library-shaping
-acts and are superuser-only. The two refusals say different things —
-`root_collection_admin_required` versus `collection_permission_denied` — because a user
-who was told "you may not create collections" will go and ask for the collection, and one
-told "you may not use the root" will not.
+VIU metadata edits require staff even when a student has collection EDIT access.
+Collection editors receive `admin_required` before destination validation.
+Staff can still move models, including into the root or a new collection.
 
 Tags are replaced wholesale rather than merged, so sending an empty list clears them.
 That is what makes the tag editor's "remove the last tag" work at all.
@@ -312,7 +308,7 @@ class TestUpdateModel:
         )
 
         assert response.status_code == 403, response.text
-        assert response.json()["detail"] == "root_collection_admin_required"
+        assert response.json()["detail"] == "admin_required"
 
     def test_refuses_to_create_a_collection_for_a_collection_editor(
         self,
@@ -334,10 +330,9 @@ class TestUpdateModel:
             json={"collection": "does/not/exist"},
         )
 
-        # A different message from the root refusal, because the user's next
-        # move is different: ask for the collection, not for admin.
+        # Collection edit grants do not authorize staff-only metadata writes.
         assert response.status_code == 403, response.text
-        assert response.json()["detail"] == "collection_permission_denied"
+        assert response.json()["detail"] == "admin_required"
 
     def test_reports_a_model_that_does_not_exist(
         self, client: TestClient, auth_headers

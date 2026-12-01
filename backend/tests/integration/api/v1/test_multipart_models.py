@@ -901,7 +901,7 @@ class TestMultipartModels:
         )
 
         assert response.status_code == 403
-        assert response.json()["detail"] == "collection_permission_denied"
+        assert response.json()["detail"] == "admin_required"
         unchanged = client.get(
             f"/api/v1/multipart-models/{created['id']}", headers=auth_headers
         )
@@ -1258,7 +1258,7 @@ class TestMultipartModels:
         )
 
         assert response.status_code == 403
-        assert response.json()["detail"] == "collection_permission_denied"
+        assert response.json()["detail"] == "admin_required"
 
     def test_labels_a_listed_set_with_its_collections_names(
         self, client, auth_headers, make_collection, make_multipart_model
@@ -1334,7 +1334,7 @@ class TestMultipartModels:
         )
 
         assert response.status_code == 403
-        assert response.json()["detail"] == "collection_permission_denied"
+        assert response.json()["detail"] == "admin_required"
         current = client.get(
             f"/api/v1/multipart-models/{aggregate['id']}", headers=auth_headers
         ).json()
@@ -1381,7 +1381,7 @@ class TestMultipartModels:
         )
 
         assert response.status_code == 403
-        assert response.json()["detail"] == "collection_permission_denied"
+        assert response.json()["detail"] == "admin_required"
         current = client.get(
             f"/api/v1/multipart-models/{aggregate['id']}", headers=auth_headers
         ).json()
@@ -1416,7 +1416,7 @@ class TestMultipartModels:
         )
 
         assert response.status_code == 403, response.text
-        assert response.json()["detail"] == "collection_permission_denied"
+        assert response.json()["detail"] == "admin_required"
         current = client.get(
             f"/api/v1/multipart-models/{aggregate['id']}", headers=auth_headers
         ).json()
@@ -1440,7 +1440,7 @@ class TestMultipartModels:
         )
 
         assert response.status_code == 403
-        assert response.json()["detail"] == "collection_permission_denied"
+        assert response.json()["detail"] == "admin_required"
         current = client.get(
             f"/api/v1/multipart-models/{aggregate['id']}", headers=auth_headers
         )
@@ -1696,7 +1696,7 @@ class TestMultipartModels:
             "available": False,
         }
 
-    def test_editor_can_echo_redacted_choice_without_model_access(
+    def test_editor_cannot_save_redacted_choice(
         self,
         client,
         auth_headers,
@@ -1748,10 +1748,12 @@ class TestMultipartModels:
             },
         )
 
-        assert saved.status_code == 200
-        assert (
-            saved.json()["parts"][0]["models"][0]["choice_id"] == redacted["choice_id"]
-        )
+        assert saved.status_code == 403
+        assert saved.json()["detail"] == "admin_required"
+        current = client.get(
+            f"/api/v1/multipart-models/{aggregate['id']}", headers=editor_headers
+        ).json()
+        assert current["parts"][0]["models"][0]["choice_id"] == redacted["choice_id"]
 
     def test_redacted_editor_cannot_add_guessed_choice(
         self,
@@ -1787,8 +1789,8 @@ class TestMultipartModels:
             },
         )
 
-        assert response.status_code == 400
-        assert response.json()["detail"] == "multipart_choice_not_found"
+        assert response.status_code == 403
+        assert response.json()["detail"] == "admin_required"
 
     def test_choice_from_another_aggregate_is_rejected(
         self, client, auth_headers, make_model
@@ -1834,7 +1836,7 @@ class TestMultipartModels:
         assert response.status_code == 400
         assert response.json()["detail"] == "multipart_choice_not_found"
 
-    def test_edit_requires_read_access_to_every_selected_model(
+    def test_collection_editor_cannot_replace_parts(
         self,
         client,
         auth_headers,
@@ -1862,7 +1864,7 @@ class TestMultipartModels:
         )
 
         assert denied.status_code == 403
-        assert denied.json()["detail"] == "collection_permission_denied"
+        assert denied.json()["detail"] == "admin_required"
         assert (
             client.get(
                 f"/api/v1/multipart-models/{aggregate.json()['id']}",

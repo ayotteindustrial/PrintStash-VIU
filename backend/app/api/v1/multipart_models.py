@@ -26,7 +26,7 @@ from app.api.command_actor import CommandActor, command_session, require_command
 from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
-from app.core.security import require_auth, require_user
+from app.core.security import require_auth, require_superuser, require_user
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
@@ -135,7 +135,7 @@ def list_multipart_trash(
 )
 def restore_multipart_model(
     multipart_model_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> MultipartModelRead:
     aggregate = multipart_models.require(
@@ -162,7 +162,7 @@ def restore_multipart_model(
 def purge_multipart_model(
     multipart_model_id: int,
     confirm_storage_risk: bool = Query(False),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> MultipartTrashPurgeRead:
     aggregate = multipart_models.require(
@@ -288,7 +288,7 @@ def replace_multipart_model_tags(
     multipart_model_id: int,
     response: Response,
     payload: TagSetUpdate,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> MultipartModelRead:
@@ -455,7 +455,7 @@ def update_multipart_model(
     multipart_model_id: int,
     response: Response,
     payload: MultipartModelUpdate,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> MultipartModelRead:
@@ -520,7 +520,7 @@ def replace_multipart_parts(
     multipart_model_id: int,
     response: Response,
     payload: MultipartPartsReplace,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> MultipartModelRead:
@@ -557,7 +557,7 @@ def save_multipart_model(
     multipart_model_id: int,
     response: Response,
     payload: MultipartModelSave,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> MultipartModelRead:
@@ -710,7 +710,7 @@ def unstar_multipart_model(
 )
 def delete_multipart_model(
     multipart_model_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> Response:
     aggregate = multipart_models.require(

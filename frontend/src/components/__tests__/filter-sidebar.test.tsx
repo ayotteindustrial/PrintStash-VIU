@@ -144,8 +144,25 @@ beforeEach(() => {
   window.sessionStorage.clear();
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals();
+  // The real dnd-kit mouse sensor retains a document capture listener briefly
+  // after a drop. Wait for observable click delivery before the next test can
+  // open a folder; otherwise that test's first click is silently swallowed.
+  const probe = document.createElement("button");
+  let delivered = false;
+  probe.addEventListener("click", () => {
+    delivered = true;
+  });
+  document.body.append(probe);
+  try {
+    await waitFor(() => {
+      fireEvent.click(probe);
+      if (!delivered) throw new Error("drag sensor still suppresses document clicks");
+    });
+  } finally {
+    probe.remove();
+  }
 });
 
 /** Other panels can finish while the real sidebar settles its own startup part. */

@@ -231,6 +231,8 @@ def _require_queue_job_role(
             return job
         raise HTTPException(status_code=404, detail="queue_job_not_found")
     printer_rbac.require_printer_role(session, current_user, job.printer_id, minimum)
+    if not current_user.is_superuser and job.requested_by != current_user.id:
+        raise HTTPException(status_code=403, detail="print_job_not_owned")
     return job
 
 

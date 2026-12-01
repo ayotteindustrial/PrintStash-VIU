@@ -49,6 +49,7 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError, userMessage } from "@/lib/errors";
 import { isLoggedIn, onAuthChange } from "@/lib/auth-store";
 import { toast } from "@/lib/toast";
+import { useAuth } from "@/lib/auth-context";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { formatDuration } from "@/lib/format";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -597,6 +598,7 @@ function PrinterDetailView({
     }
   }
 
+  const { user } = useAuth();
   const ps = snapshot.print_stats;
   const elapsed = finiteReading(ps?.total_duration);
   const printTime = finiteReading(ps?.print_duration);
@@ -643,6 +645,16 @@ function PrinterDetailView({
 
   const bambu = printer.provider === "bambu_lan";
   const availability = printerControlAvailability(printer, snapshot, telemetry === "live");
+  const activeJobs = jobs.filter(
+    (job) => job.printer_id === printerId && ["started", "printing", "paused"].includes(job.state),
+  );
+  const canCancel =
+    !!user?.is_superuser ||
+    (printer.access.can_print &&
+      user?.id != null &&
+      activeJobs.length === 1 &&
+      activeJobs[0].requested_by === user.id &&
+      activeJobs[0].remote_filename === ps?.filename);
   const commandsBusy = machineBusy !== null || emergencyStopBusy;
   const connectionLabel =
     telemetry === "live"
@@ -688,23 +700,27 @@ function PrinterDetailView({
         <div className="flex flex-wrap items-center gap-2">
           {activeState ? (
             <>
-              {activeState === "printing" && printer.capabilities.can_pause && (
-                <ControlButton
-                  onClick={printControl.pause}
-                  disabled={!availability.connected || commandsBusy}
-                  icon={Pause}
-                  label={uiText("Pause")}
-                />
-              )}
-              {activeState === "paused" && printer.capabilities.can_resume && (
-                <ControlButton
-                  onClick={printControl.resume}
-                  disabled={!availability.connected || commandsBusy}
-                  icon={Play}
-                  label={uiText("Resume")}
-                />
-              )}
-              {printer.capabilities.can_cancel && (
+              {activeState === "printing" &&
+                user?.is_superuser &&
+                printer.capabilities.can_pause && (
+                  <ControlButton
+                    onClick={printControl.pause}
+                    disabled={!availability.connected || commandsBusy}
+                    icon={Pause}
+                    label={uiText("Pause")}
+                  />
+                )}
+              {activeState === "paused" &&
+                user?.is_superuser &&
+                printer.capabilities.can_resume && (
+                  <ControlButton
+                    onClick={printControl.resume}
+                    disabled={!availability.connected || commandsBusy}
+                    icon={Play}
+                    label={uiText("Resume")}
+                  />
+                )}
+              {canCancel && printer.capabilities.can_cancel && (
                 <ControlButton
                   onClick={printControl.cancel}
                   disabled={!availability.connected || commandsBusy}

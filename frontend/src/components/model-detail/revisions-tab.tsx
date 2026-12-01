@@ -235,6 +235,7 @@ export function RevisionsTab({
   onModel,
   onAddRevision,
   canEdit,
+  canUpload = canEdit,
   inspectedFileId,
   onPreview,
   onInspect,
@@ -255,6 +256,7 @@ export function RevisionsTab({
   onModel: (model: ModelRead) => void;
   onAddRevision: () => void;
   canEdit: boolean;
+  canUpload?: boolean;
   inspectedFileId?: number;
   onPreview?: (fileId: number) => void;
   onInspect?: (id: number) => void;
@@ -535,7 +537,7 @@ export function RevisionsTab({
                   variant="outline"
                   size="xs"
                   onClick={onAddRevision}
-                  disabled={!auth.isAuthenticated || !canEdit}
+                  disabled={!auth.isAuthenticated || !canUpload}
                   title={auth.blockReason ?? uiText("Add G-code revision")}
                 >
                   {uiText("Add revision")}

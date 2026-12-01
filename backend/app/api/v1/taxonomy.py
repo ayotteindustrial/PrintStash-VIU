@@ -33,7 +33,7 @@ from app.api.command_actor import CommandActor, command_session, require_command
 from app.api.command_execution import bounded_command
 from app.core.config import settings
 from app.core.http import get_or_404
-from app.core.security import require_auth, require_user
+from app.core.security import require_auth, require_superuser, require_user
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
@@ -356,7 +356,7 @@ def create_collection(
 def move_collection(
     collection_id: int,
     payload: CollectionMove,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
 ) -> CollectionRead:
@@ -439,7 +439,7 @@ def move_collection(
 def replace_collection_tags(
     collection_id: int,
     payload: TagSetUpdate,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
 ) -> CollectionRead:
@@ -496,7 +496,7 @@ def get_collection_cover(
 def set_collection_cover(
     collection_id: int,
     payload: CollectionCover,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> CollectionCover:
     collection = get_or_404(session, Collection, collection_id, "collection_not_found")
@@ -573,7 +573,7 @@ def get_collection_readme(
 def set_collection_readme(
     collection_id: int,
     payload: CollectionReadmeUpdate,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
 ) -> CollectionReadmeRead:
@@ -696,7 +696,7 @@ def get_collection_image(
 def delete_collection(
     collection_id: int,
     recursive: bool = Query(False),
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
 ) -> Response:
@@ -912,7 +912,7 @@ def upsert_collection_permission(
     collection_id: int,
     user_id: int,
     payload: CollectionPermissionUpdate,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
 ) -> CollectionPermissionRead:
@@ -956,7 +956,7 @@ def upsert_collection_permission(
 def delete_collection_permission(
     collection_id: int,
     user_id: int,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
 ) -> Response:

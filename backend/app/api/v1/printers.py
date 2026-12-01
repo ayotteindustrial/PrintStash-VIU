@@ -1024,6 +1024,7 @@ async def start_printer_file(
         file_id, model_id = ensure_unattributed_artifact(session)
 
     job = PrintJob(
+        requested_by=current_user.id,
         printer_id=printer_id,
         file_id=file_id,
         model_id=model_id,
@@ -1148,7 +1149,7 @@ async def _printer_control(
 async def pause_printer(
     printer_id: int,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     printer_rbac.require_printer_role(
@@ -1164,7 +1165,7 @@ async def pause_printer(
 async def resume_printer(
     printer_id: int,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     printer_rbac.require_printer_role(
@@ -1184,8 +1185,32 @@ async def cancel_printer(
     session: Session = Depends(get_session),
 ) -> dict:
     printer_rbac.require_printer_role(
-        session, current_user, printer_id, PrinterRole.CONTROL
+        session, current_user, printer_id, PrinterRole.PRINT
     )
+    if not current_user.is_superuser:
+        active_jobs = session.exec(
+            select(PrintJob).where(
+                PrintJob.printer_id == printer_id,
+                live(PrintJob),
+                PrintJob.state.in_([
+                    PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED
+                ]),
+            )
+        ).all()
+        if len(active_jobs) != 1 or active_jobs[0].requested_by != current_user.id:
+            raise HTTPException(status_code=403, detail="print_job_not_owned")
+        printer = get_or_404(session, Printer, printer_id, "printer_not_found")
+        provider = _provider_client(request, printer)
+        try:
+            status = await provider.query_status()
+        except ProviderError as exc:
+            raise HTTPException(status_code=502, detail=exc.code) from exc
+        stats = status.get("result", {}).get("status", {}).get("print_stats", {})
+        if (
+            stats.get("filename") != active_jobs[0].remote_filename
+            or stats.get("state") not in {"printing", "paused"}
+        ):
+            raise HTTPException(status_code=409, detail="print_job_identity_mismatch")
     return await _printer_control(request, printer_id, session, "cancel")
 
 
@@ -1221,7 +1246,7 @@ async def set_printer_temperature(
     printer_id: int,
     payload: SetTemperature,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     printer_rbac.require_printer_role(
@@ -1241,7 +1266,7 @@ async def home_printer(
     printer_id: int,
     payload: HomeAxes,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     axes = tuple(MotionAxis(axis) for axis in payload.axes) if payload.axes else ()
@@ -1281,7 +1306,7 @@ async def jog_printer(
     printer_id: int,
     payload: JogPrinter,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     return await _machine_control(
@@ -1302,7 +1327,7 @@ async def extrude_filament(
     printer_id: int,
     payload: ExtrudeFilament,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     return await _machine_control(
@@ -1323,7 +1348,7 @@ async def tune_printer(
     printer_id: int,
     payload: TunePrinter,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> dict:
     return await _machine_control(
@@ -1447,7 +1472,7 @@ async def delete_file_on_printer(
     printer_id: int,
     printer_file_id: int,
     request: Request,
-    current_user: User = Depends(require_user),
+    current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> List[PrinterFileRead]:
     printer_rbac.require_printer_role(
