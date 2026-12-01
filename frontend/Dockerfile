@@ -18,7 +18,10 @@ COPY . .
 
 # Client SPA build → static dist/. The API is reached same-origin via the
 # nginx /api/v1 proxy, so no API URL needs to be baked in at build time.
-RUN pnpm run build
+# Repository-only browser suites import sibling extension sources that are
+# outside this Docker context. Keep the full checkout typecheck in CI, but
+# remove these suites from the image build even if context filtering is skipped.
+RUN rm -rf tests/e2e-real && pnpm run build
 
 FROM nginxinc/nginx-unprivileged:alpine AS runner
 COPY --from=builder /app/dist /usr/share/nginx/html
