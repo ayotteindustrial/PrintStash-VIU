@@ -78,19 +78,14 @@ jobs:
       - name: Smoke every final image before exporting digests
         working-directory: backend
         env:
-          BAKE_METADATA: ${{ steps.bake.outputs.metadata }}
+          API_DIGEST: ${{ fromJSON(steps.bake.outputs.metadata || '{}').api['containerimage.digest'] }}
+          API_LITE_DIGEST: ${{ fromJSON(steps.bake.outputs.metadata || '{}')['api-lite']['containerimage.digest'] }}
+          FRONTEND_DIGEST: ${{ fromJSON(steps.bake.outputs.metadata || '{}').frontend['containerimage.digest'] }}
+          UNIFIED_DIGEST: ${{ fromJSON(steps.bake.outputs.metadata || '{}').unified['containerimage.digest'] }}
           OWNER: ${{ steps.names.outputs.owner }}
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          if [[ -z "$BAKE_METADATA" ]]; then
-            echo "::error::Docker build did not provide metadata"
-            exit 1
-          fi
-          API_DIGEST=$(jq -er '.api["containerimage.digest"]' <<< "$BAKE_METADATA")
-          API_LITE_DIGEST=$(jq -er '.["api-lite"]["containerimage.digest"]' <<< "$BAKE_METADATA")
-          FRONTEND_DIGEST=$(jq -er '.frontend["containerimage.digest"]' <<< "$BAKE_METADATA")
-          UNIFIED_DIGEST=$(jq -er '.unified["containerimage.digest"]' <<< "$BAKE_METADATA")
           for digest in "$API_DIGEST" "$API_LITE_DIGEST" "$FRONTEND_DIGEST" "$UNIFIED_DIGEST"; do
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
           done
