@@ -18,10 +18,12 @@ COPY . .
 
 # Client SPA build → static dist/. The API is reached same-origin via the
 # nginx /api/v1 proxy, so no API URL needs to be baked in at build time.
-# Repository-only browser suites import sibling extension sources that are
-# outside this Docker context. Keep the full checkout typecheck in CI, but
-# remove these suites from the image build even if context filtering is skipped.
-RUN rm -rf tests/e2e-real && pnpm run build
+# Check production sources here; CI checks the complete repository and tests.
+RUN pnpm exec tsr generate \
+ && pnpm exec tsc --noEmit -p tsconfig.production.json \
+ && pnpm --filter @printstash/ui typecheck \
+ && pnpm --filter @printstash/domain typecheck \
+ && pnpm exec vite build
 
 FROM nginxinc/nginx-unprivileged:alpine AS runner
 COPY --from=builder /app/dist /usr/share/nginx/html
