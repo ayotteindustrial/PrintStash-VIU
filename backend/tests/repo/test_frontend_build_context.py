@@ -33,6 +33,9 @@ SOURCES = (
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "src/main.tsx",
+    "tsconfig.json",
+    "tsconfig.production.json",
+    "vite.config.ts",
     "packages/ui/package.json",
     "packages/ui/src/index.ts",
     "packages/domain/src/format.ts",
@@ -81,14 +84,16 @@ class TestFrontendBuildContext:
 
         assert context == {f"packages/{package}/package.json"}
 
-    def test_drops_the_real_backend_browser_suites(self, tmp_path: Path) -> None:
+    def test_drops_standalone_test_suites(self, tmp_path: Path) -> None:
         context = _context(
             tmp_path,
             (
                 "src/main.tsx",
                 "tests/e2e/library.spec.ts",
                 "tests/e2e-real/inbox-capture.spec.ts",
+                "tests/e2e-real/util.ts",
+                "tests/repo/localization-assets.test.ts",
             ),
         )
 
-        assert context == {"src/main.tsx", "tests/e2e/library.spec.ts"}
+        assert context == {"src/main.tsx"}
