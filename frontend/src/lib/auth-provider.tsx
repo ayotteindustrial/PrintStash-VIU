@@ -208,6 +208,73 @@ export function AuthProvider({
     };
   }, [user?.id, boundary, api, logout]);
 
+
+  // The kiosk launcher provisions the browser-only credential in sessionStorage.
+  // Never put the credential in a URL or in the compiled frontend bundle.
+  useEffect(() => {
+    if (api !== SERVER_AUTH_API) return;
+    if (window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") return;
+    if (sessionStorage.getItem("printstash.viu.kiosk") !== "1") return;
+    const secret = sessionStorage.getItem("printstash.viu.rfidSecret");
+    if (!secret || secret.length < 32) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    let stopped = false;
+    const headers = { "X-RFID-Secret": secret };
+    const poll = async () => {
+      try {
+        const pending = await fetch("/api/v1/auth/rfid/pending", {
+          headers, credentials: "same-origin", cache: "no-store", signal: controller.signal,
+        });
+        if (!pending.ok) return;
+        const { ticket } = (await pending.json()) as { ticket: string | null };
+        if (!ticket || stopped) return;
+        const exchange = await fetch("/api/v1/auth/rfid/exchange", {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          credentials: "same-origin",
+          cache: "no-store",
+          body: JSON.stringify({ ticket }),
+          signal: controller.signal,
+        });
+        if (!exchange.ok || stopped) return;
+        // The exchange sets an HttpOnly cookie. Verify the resulting identity
+        // before publishing it through the existing auth store.
+        const profile = await fetch("/api/v1/auth/me", {
+          credentials: "same-origin", cache: "no-store", signal: controller.signal,
+        });
+        if (!profile.ok) {
+          clearLogin();
+          window.location.replace("/login");
+          return;
+        }
+        const me = (await profile.json()) as StoredUser;
+        if (stopped) return;
+        if (!Number.isInteger(me.id) || typeof me.username !== "string" || me.is_superuser) {
+          clearLogin();
+          window.location.replace("/login");
+          return;
+        }
+        // Retire old requests/caches even when the same card is scanned again.
+        stopped = true;
+        storeLogin("", {
+          id: me.id, username: me.username, email: me.email, is_superuser: false,
+        });
+        window.location.replace("/");
+      } catch {
+        // Temporary connectivity errors are retried without overlapping polls.
+      } finally {
+        if (!stopped) timer = window.setTimeout(() => void poll(), 1000);
+      }
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      controller.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [api, boundary]);
+
   const refresh = useCallback(
     async (signal?: AbortSignal) => {
       const version = getSessionVersion();
