@@ -161,6 +161,53 @@ export function AuthProvider({
     await run((request) => api.logout({ signal: request.signal }));
   }, [api, run]);
 
+
+  // Only the dedicated kiosk browser opts in; ordinary clients retain their
+  // existing session behaviour. The launcher sets this flag in sessionStorage.
+  useEffect(() => {
+    if (!user || boundary !== "private" || api !== SERVER_AUTH_API) return;
+    if (sessionStorage.getItem("printstash.viu.kiosk") !== "1") return;
+    const idleMs = 180_000;
+    let deadline = Date.now() + idleMs;
+    let timer: number | undefined;
+    let expired = false;
+    const check = () => {
+      if (expired) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        timer = window.setTimeout(check, remaining);
+        return;
+      }
+      expired = true;
+      void logout().catch(() => {
+        // Local auth has already been cleared by logout. Do not restore it
+        // when the server is unreachable.
+      });
+    };
+    const activity = (event: Event) => {
+      if (!event.isTrusted || expired) return;
+      if (Date.now() >= deadline) {
+        check();
+        return;
+      }
+      deadline = Date.now() + idleMs;
+    };
+    const events = ["pointerdown", "pointermove", "keydown", "touchstart", "wheel"];
+    for (const event of events)
+      window.addEventListener(event, activity, { passive: true, capture: true });
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    check();
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      for (const event of events)
+        window.removeEventListener(event, activity, true);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, [user?.id, boundary, api, logout]);
+
   const refresh = useCallback(
     async (signal?: AbortSignal) => {
       const version = getSessionVersion();
