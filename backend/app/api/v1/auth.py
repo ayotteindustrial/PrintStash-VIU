@@ -357,3 +357,110 @@ def delete_api_key(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="api_key_not_found",
         )
+
+
+# VIU RFID kiosk: one trusted reader and one local browser per deployment.
+# Disabled unless both independent credentials are configured.
+import hashlib
+import json
+import logging
+import os
+import threading
+import time
+
+from pydantic import BaseModel, Field
+from sqlmodel import select
+
+_rfid_lock = threading.Lock()
+_rfid_pending: tuple[str, int, float] | None = None
+_rfid_log = logging.getLogger(__name__)
+
+
+class RFIDScan(BaseModel):
+    uid: str = Field(pattern=r"^[0-9]{1,20}$")
+
+
+class RFIDExchange(BaseModel):
+    ticket: str = Field(min_length=32, max_length=128)
+
+
+def _rfid_authorize(request: Request, role: str) -> None:
+    expected = os.environ.get(f"VIU_RFID_{role}_SECRET", "")
+    supplied = request.headers.get("X-RFID-Secret", "")
+    other = os.environ.get(
+        "VIU_RFID_BROWSER_SECRET" if role == "READER" else "VIU_RFID_READER_SECRET", ""
+    )
+    if (
+        len(expected) < 32
+        or len(other) < 32
+        or secrets.compare_digest(expected, other)
+        or not secrets.compare_digest(expected, supplied)
+    ):
+        raise HTTPException(status_code=403, detail="rfid_not_authorized")
+
+
+@router.post("/rfid/scan", dependencies=[Depends(rate_limit(30, 60.0))])
+def rfid_scan(
+    body: RFIDScan, request: Request, session: Session = Depends(get_session)
+) -> dict:
+    global _rfid_pending
+    _rfid_authorize(request, "READER")
+    with _rfid_lock:
+        _rfid_pending = None
+        try:
+            with open(os.environ.get("VIU_RFID_MAP", "/data/rfid-users.json"), encoding="utf-8") as source:
+                mapping = json.load(source)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=503, detail="rfid_mapping_unavailable") from exc
+        if not isinstance(mapping, dict):
+            raise HTTPException(status_code=503, detail="rfid_mapping_invalid")
+        digest = hashlib.sha256(body.uid.encode()).hexdigest()
+        username = mapping.get(digest)
+        user = (
+            session.exec(select(User).where(User.username == username)).first()
+            if isinstance(username, str)
+            else None
+        )
+        if user is None or not user.is_active or user.deleted_at is not None or user.is_superuser:
+            _rfid_log.info("RFID scan rejected")
+            raise HTTPException(status_code=401, detail="rfid_unknown_card")
+        _rfid_pending = (secrets.token_urlsafe(32), user.id, time.monotonic() + 15)
+        _rfid_log.info("RFID scan accepted for user %s", user.id)
+    return {"ok": True}
+
+
+@router.get("/rfid/pending")
+def rfid_pending(request: Request, response: Response) -> dict:
+    _rfid_authorize(request, "BROWSER")
+    response.headers["Cache-Control"] = "no-store"
+    with _rfid_lock:
+        pending = _rfid_pending
+        return {"ticket": pending[0] if pending and pending[2] > time.monotonic() else None}
+
+
+@router.post("/rfid/exchange")
+def rfid_exchange(
+    body: RFIDExchange,
+    request: Request,
+    response: Response,
+    session: Session = Depends(get_session),
+) -> dict:
+    global _rfid_pending
+    _rfid_authorize(request, "BROWSER")
+    with _rfid_lock:
+        pending = _rfid_pending
+        if pending is None or pending[2] <= time.monotonic() or not secrets.compare_digest(pending[0], body.ticket):
+            raise HTTPException(status_code=401, detail="rfid_ticket_invalid")
+        _rfid_pending = None
+    user = session.get(User, pending[1])
+    if user is None or not user.is_active or user.deleted_at is not None or user.is_superuser:
+        raise HTTPException(status_code=401, detail="rfid_unknown_card")
+    token = create_access_token(
+        user.id, user.username, scope="write",
+        expires_delta=timedelta(minutes=15), auth_version=user.auth_version,
+    )
+    set_session_cookie(response, token)
+    response.headers["Clear-Site-Data"] = CLEAR_BROWSER_CACHE
+    response.headers["Cache-Control"] = "no-store"
+    _rfid_log.info("RFID login for user %s", user.id)
+    return {"ok": True}
