@@ -1,6 +1,7 @@
 #!/bin/bash
 # Run as root on the Pi, from a copied offline bundle. Does not fetch anything.
 set -euo pipefail
+test "$(id -u)" = 0
 umask 077
 bundle="$(cd "$(dirname "$0")" && pwd)"
 compose="$(realpath "${1:?Usage: sudo bash install_offline.sh /path/to/docker-compose.yml /path/to/arm64-image.tar}")"
@@ -13,7 +14,11 @@ test -f "$compose"
 test -f "$image"
 id kiosk >/dev/null
 id engineering >/dev/null
-for f in kiosk_credentials.py rfid_reader.py register_rfid.py provision_students.py printstash-rfid.service; do test -f "$bundle/$f"; done
+if id -nG kiosk | grep -Eq '(^| )(sudo|docker|adm|disk|input)( |$)'; then
+  echo "Kiosk account must be unprivileged" >&2
+  exit 1
+fi
+for f in kiosk_credentials.py rfid_reader.py register_rfid.py provision_students.py printstash-rfid.service kiosk_lockdown.sh; do test -f "$bundle/$f"; done
 test -d "$bundle/wheels"
 docker compose -f "$compose" config --quiet
 # Determine running application UID/GID before replacing the image.
@@ -84,5 +89,6 @@ cat > "$autostart" <<'SH'
 SH
 chown kiosk:"$(id -gn kiosk)" "$autostart"
 chmod 0755 "$autostart"
+bash "$bundle/kiosk_lockdown.sh"
 systemctl enable --now printstash-rfid.service
 printf 'Installed. Backup: %s\nCompose override: %s\nReboot to start updated kiosk.\n' "$backup" "$override"
