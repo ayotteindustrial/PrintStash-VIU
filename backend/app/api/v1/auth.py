@@ -7,15 +7,26 @@ Stage 4 will graft OAuth2 / multi-tenant onto the same surface.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import logging
+import os
+import threading
+import time
 import secrets
 from datetime import timedelta
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
-from sqlmodel import Session
+from pydantic import BaseModel, Field
+from sqlmodel import Session, select
 
-from app.api.session_cookie import clear_session_cookie, set_session_cookie
+from app.api.session_cookie import (
+    clear_session_cookie,
+    extract_access_token,
+    set_session_cookie,
+)
 from app.core.config import settings
 from app.core.ratelimit import rate_limit
 from app.core.security import oauth2_scheme, require_user
@@ -361,18 +372,8 @@ def delete_api_key(
 
 # VIU RFID kiosk: one trusted reader and one local browser per deployment.
 # Disabled unless both independent credentials are configured.
-import hashlib
-import json
-import logging
-import os
-import threading
-import time
-
-from pydantic import BaseModel, Field
-from sqlmodel import select
-
 _rfid_lock = threading.Lock()
-_rfid_pending: tuple[str, int, float] | None = None
+_rfid_pending: tuple[str, int, float, str] | None = None
 _rfid_log = logging.getLogger(__name__)
 
 
@@ -382,6 +383,21 @@ class RFIDScan(BaseModel):
 
 class RFIDExchange(BaseModel):
     ticket: str = Field(min_length=32, max_length=128)
+
+
+def _rfid_mapping() -> dict[str, str]:
+    try:
+        with open(
+            os.environ.get("VIU_RFID_MAP", "/data/rfid-users.json"), encoding="utf-8"
+        ) as source:
+            mapping = json.load(source)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="rfid_mapping_unavailable") from exc
+    if not isinstance(mapping, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in mapping.items()
+    ):
+        raise HTTPException(status_code=503, detail="rfid_mapping_invalid")
+    return mapping
 
 
 def _rfid_authorize(request: Request, role: str) -> None:
@@ -407,24 +423,25 @@ def rfid_scan(
     _rfid_authorize(request, "READER")
     with _rfid_lock:
         _rfid_pending = None
-        try:
-            with open(os.environ.get("VIU_RFID_MAP", "/data/rfid-users.json"), encoding="utf-8") as source:
-                mapping = json.load(source)
-        except (OSError, ValueError) as exc:
-            raise HTTPException(status_code=503, detail="rfid_mapping_unavailable") from exc
-        if not isinstance(mapping, dict):
-            raise HTTPException(status_code=503, detail="rfid_mapping_invalid")
-        digest = hashlib.sha256(body.uid.encode()).hexdigest()
+        mapping = _rfid_mapping()
+        digest = hashlib.sha256(str(int(body.uid)).encode()).hexdigest()
         username = mapping.get(digest)
         user = (
             session.exec(select(User).where(User.username == username)).first()
             if isinstance(username, str)
             else None
         )
-        if user is None or not user.is_active or user.deleted_at is not None or user.is_superuser:
+        if (
+            user is None
+            or not user.is_active
+            or user.deleted_at is not None
+            or user.is_superuser
+        ):
             _rfid_log.info("RFID scan rejected")
             raise HTTPException(status_code=401, detail="rfid_unknown_card")
-        _rfid_pending = (secrets.token_urlsafe(32), user.id, time.monotonic() + 15)
+        _rfid_pending = (
+            secrets.token_urlsafe(32), int(user.id), time.monotonic() + 15, digest
+        )
         _rfid_log.info("RFID scan accepted for user %s", user.id)
     return {"ok": True}
 
@@ -435,7 +452,9 @@ def rfid_pending(request: Request, response: Response) -> dict:
     response.headers["Cache-Control"] = "no-store"
     with _rfid_lock:
         pending = _rfid_pending
-        return {"ticket": pending[0] if pending and pending[2] > time.monotonic() else None}
+        return {
+            "ticket": pending[0] if pending and pending[2] > time.monotonic() else None
+        }
 
 
 @router.post("/rfid/exchange")
@@ -449,18 +468,60 @@ def rfid_exchange(
     _rfid_authorize(request, "BROWSER")
     with _rfid_lock:
         pending = _rfid_pending
-        if pending is None or pending[2] <= time.monotonic() or not secrets.compare_digest(pending[0], body.ticket):
+        if (
+            pending is None
+            or pending[2] <= time.monotonic()
+            or not secrets.compare_digest(pending[0], body.ticket)
+        ):
             raise HTTPException(status_code=401, detail="rfid_ticket_invalid")
         _rfid_pending = None
     user = session.get(User, pending[1])
-    if user is None or not user.is_active or user.deleted_at is not None or user.is_superuser:
+    if (
+        user is None
+        or not user.is_active
+        or user.deleted_at is not None
+        or user.is_superuser
+        or _rfid_mapping().get(pending[3]) != user.username
+    ):
         raise HTTPException(status_code=401, detail="rfid_unknown_card")
+    # Revoke the previous browser's access token without invalidating every
+    # other session belonging to that student.
+    previous = extract_access_token(request)
+    if previous:
+        revoke_access_token(previous)
     token = create_access_token(
-        user.id, user.username, scope="write",
-        expires_delta=timedelta(minutes=15), auth_version=user.auth_version,
+        int(user.id),
+        user.username,
+        scope="write",
+        expires_delta=timedelta(minutes=3),
+        auth_version=user.auth_version,
     )
     set_session_cookie(response, token)
     response.headers["Clear-Site-Data"] = CLEAR_BROWSER_CACHE
     response.headers["Cache-Control"] = "no-store"
     _rfid_log.info("RFID login for user %s", user.id)
+    return {"ok": True}
+
+
+@router.post("/rfid/keepalive")
+def rfid_keepalive(
+    request: Request,
+    response: Response,
+    current_user: User = Depends(require_user),
+) -> dict:
+    _rfid_authorize(request, "BROWSER")
+    if current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="rfid_not_authorized")
+    previous = extract_access_token(request)
+    if previous:
+        revoke_access_token(previous)
+    token = create_access_token(
+        int(current_user.id),
+        current_user.username,
+        scope="write",
+        expires_delta=timedelta(minutes=3),
+        auth_version=current_user.auth_version,
+    )
+    set_session_cookie(response, token)
+    response.headers["Cache-Control"] = "no-store"
     return {"ok": True}
