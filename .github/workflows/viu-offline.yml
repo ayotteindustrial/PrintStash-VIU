@@ -40,6 +40,9 @@ jobs:
             --set "unified.labels.org.opencontainers.image.revision=$SOURCE_SHA" \
             --set 'unified.cache-from=type=gha,scope=printstash-arm64' --load
           test "$(docker image inspect -f '{{.Architecture}}' printstash-viu:rfid)" = arm64
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14.10"
       - name: Smoke-test the final image
         run: bash backend/scripts/test-unified-image.sh printstash-viu:rfid
       - name: Stage deployment files and ARM64 Debian Trixie wheels
