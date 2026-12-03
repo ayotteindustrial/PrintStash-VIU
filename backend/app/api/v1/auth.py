@@ -11,9 +11,9 @@ import hashlib
 import json
 import logging
 import os
+import secrets
 import threading
 import time
-import secrets
 from datetime import timedelta
 from urllib.parse import urlparse
 
@@ -373,6 +373,7 @@ def delete_api_key(
 
 # VIU RFID kiosk: one trusted reader and one local browser per deployment.
 # Disabled unless both independent credentials are configured.
+# Private kiosk transport, intentionally excluded from the public OpenAPI contract.
 _rfid_lock = threading.Lock()
 _rfid_pending: tuple[str, int, float, str] | None = None
 _rfid_log = logging.getLogger(__name__)
@@ -416,7 +417,9 @@ def _rfid_authorize(request: Request, role: str) -> None:
         raise HTTPException(status_code=403, detail="rfid_not_authorized")
 
 
-@router.post("/rfid/scan", dependencies=[Depends(rate_limit(30, 60.0))])
+@router.post(
+    "/rfid/scan", dependencies=[Depends(rate_limit(30, 60.0))], include_in_schema=False
+)
 def rfid_scan(
     body: RFIDScan, request: Request, session: Session = Depends(get_session)
 ) -> dict:
@@ -447,7 +450,7 @@ def rfid_scan(
     return {"ok": True}
 
 
-@router.get("/rfid/pending")
+@router.get("/rfid/pending", include_in_schema=False)
 def rfid_pending(request: Request, response: Response) -> dict:
     _rfid_authorize(request, "BROWSER")
     response.headers["Cache-Control"] = "no-store"
@@ -458,7 +461,7 @@ def rfid_pending(request: Request, response: Response) -> dict:
         }
 
 
-@router.post("/rfid/exchange")
+@router.post("/rfid/exchange", include_in_schema=False)
 def rfid_exchange(
     body: RFIDExchange,
     request: Request,
@@ -505,7 +508,7 @@ def rfid_exchange(
     return {"user": UserRead.model_validate(user).model_dump(mode="json")}
 
 
-@router.post("/rfid/keepalive")
+@router.post("/rfid/keepalive", include_in_schema=False)
 def rfid_keepalive(
     request: Request,
     response: Response,
@@ -540,7 +543,7 @@ def rfid_keepalive(
     return {"ok": True}
 
 
-@router.post("/rfid/logout")
+@router.post("/rfid/logout", include_in_schema=False)
 def rfid_logout(request: Request, response: Response) -> dict:
     """Clear this kiosk's cookie even when its access token has expired."""
     _rfid_authorize(request, "BROWSER")
