@@ -162,107 +162,103 @@ export function AuthProvider({
   }, [api, run]);
 
 
-  // Only the dedicated kiosk browser opts in; ordinary clients retain their
-  // existing session behaviour. The launcher sets this flag in sessionStorage.
-  useEffect(() => {
-    if (!user || boundary !== "private" || api !== SERVER_AUTH_API) return;
-    if (sessionStorage.getItem("printstash.viu.kiosk") !== "1") return;
-    const idleMs = 180_000;
-    let deadline = Date.now() + idleMs;
-    let timer: number | undefined;
-    let expired = false;
-    const check = () => {
-      if (expired) return;
-      if (timer !== undefined) window.clearTimeout(timer);
-      const remaining = deadline - Date.now();
-      if (remaining > 0) {
-        timer = window.setTimeout(check, remaining);
-        return;
-      }
-      expired = true;
-      void logout().catch(() => {
-        // Local auth has already been cleared by logout. Do not restore it
-        // when the server is unreachable.
-      });
-    };
-    const activity = (event: Event) => {
-      if (!event.isTrusted || expired) return;
-      if (Date.now() >= deadline) {
-        check();
-        return;
-      }
-      deadline = Date.now() + idleMs;
-    };
-    const events = ["pointerdown", "pointermove", "keydown", "touchstart", "wheel"];
-    for (const event of events)
-      window.addEventListener(event, activity, { passive: true, capture: true });
-    document.addEventListener("visibilitychange", check);
-    window.addEventListener("focus", check);
-    check();
-    return () => {
-      if (timer !== undefined) window.clearTimeout(timer);
-      for (const event of events)
-        window.removeEventListener(event, activity, true);
-      document.removeEventListener("visibilitychange", check);
-      window.removeEventListener("focus", check);
-    };
-  }, [user?.id, boundary, api, logout]);
-
-
-  // The kiosk launcher provisions the browser-only credential in sessionStorage.
-  // Never put the credential in a URL or in the compiled frontend bundle.
+  // Kiosk activity and login polling share one serial request loop, avoiding
+  // simultaneous cookie renewal and card exchanges.
   useEffect(() => {
     if (api !== SERVER_AUTH_API) return;
-    if (window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") return;
+    if (window.location.hostname !== "127.0.0.1" && window.location.hostname !== "localhost") return;
     if (sessionStorage.getItem("printstash.viu.kiosk") !== "1") return;
     const secret = sessionStorage.getItem("printstash.viu.rfidSecret");
     if (!secret || secret.length < 32) return;
     const controller = new AbortController();
-    let timer: number | undefined;
-    let stopped = false;
     const headers = { "X-RFID-Secret": secret };
+    const idleMs = 180_000;
+    let deadline = Date.now() + idleMs;
+    let lastRenewed = 0;
+    let lastActivity = 0;
+    let stopped = false;
+    let timer: number | undefined;
+    const events = ["pointerdown", "pointermove", "keydown", "touchstart", "wheel"];
+    const activity = (event: Event) => {
+      if (!event.isTrusted || !getUser() || Date.now() >= deadline) return;
+      lastActivity = Date.now();
+      deadline = lastActivity + idleMs;
+    };
+    for (const event of events)
+      window.addEventListener(event, activity, { passive: true, capture: true });
+    const off = onAuthChange(() => {
+      deadline = Date.now() + idleMs;
+      lastActivity = 0;
+      lastRenewed = 0;
+    });
+    const request = (path: string, body?: object) =>
+      fetch("/api/v1/auth/rfid/" + path, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { ...headers, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+      });
     const poll = async () => {
       try {
-        const pending = await fetch("/api/v1/auth/rfid/pending", {
-          headers, credentials: "same-origin", cache: "no-store", signal: controller.signal,
-        });
-        if (!pending.ok) return;
+        const current = getUser();
+        if (current && Date.now() >= deadline) {
+          stopped = true;
+          try {
+            await logout();
+          } finally {
+            window.location.replace("/login");
+          }
+          return;
+        }
+        const pending = await request("pending");
+        if (stopped || !pending.ok) return;
         const { ticket } = (await pending.json()) as { ticket: string | null };
-        if (!ticket || stopped) return;
-        const exchange = await fetch("/api/v1/auth/rfid/exchange", {
-          method: "POST",
-          headers: { ...headers, "Content-Type": "application/json" },
-          credentials: "same-origin",
-          cache: "no-store",
-          body: JSON.stringify({ ticket }),
-          signal: controller.signal,
-        });
-        if (!exchange.ok || stopped) return;
-        // The exchange sets an HttpOnly cookie. Verify the resulting identity
-        // before publishing it through the existing auth store.
-        const profile = await fetch("/api/v1/auth/me", {
-          credentials: "same-origin", cache: "no-store", signal: controller.signal,
-        });
-        if (!profile.ok) {
+        if (ticket && !stopped) {
+          const exchange = await request("exchange", { ticket });
+          if (stopped || !exchange.ok) return;
+          // Cancel requests and clear the previous user's cached state as soon
+          // as the session cookie changes, before retrieving the new profile.
           clearLogin();
-          window.location.replace("/login");
+          const profile = await fetch("/api/v1/auth/me", {
+            credentials: "same-origin", cache: "no-store", signal: controller.signal,
+          });
+          if (stopped) return;
+          if (!profile.ok) {
+            stopped = true;
+            window.location.replace("/login");
+            return;
+          }
+          const me = (await profile.json()) as StoredUser;
+          if (stopped) return;
+          if (!Number.isInteger(me.id) || typeof me.username !== "string" || me.is_superuser) {
+            stopped = true;
+            window.location.replace("/login");
+            return;
+          }
+          stopped = true;
+          storeLogin("", {
+            id: me.id, username: me.username, email: me.email, is_superuser: false,
+          });
+          window.location.replace("/");
           return;
         }
-        const me = (await profile.json()) as StoredUser;
-        if (stopped) return;
-        if (!Number.isInteger(me.id) || typeof me.username !== "string" || me.is_superuser) {
-          clearLogin();
-          window.location.replace("/login");
-          return;
+        // Renew only following real user interaction, no more than once every
+        // 30 seconds. The server token also expires when the browser crashes.
+        if (current && !current.is_superuser && lastActivity > lastRenewed &&
+            Date.now() - lastRenewed >= 30_000) {
+          const sentActivity = lastActivity;
+          const renewal = await request("keepalive", {});
+          if (renewal.ok) lastRenewed = sentActivity;
+          else if (renewal.status === 401) {
+            stopped = true;
+            clearLogin();
+            window.location.replace("/login");
+          }
         }
-        // Retire old requests/caches even when the same card is scanned again.
-        stopped = true;
-        storeLogin("", {
-          id: me.id, username: me.username, email: me.email, is_superuser: false,
-        });
-        window.location.replace("/");
       } catch {
-        // Temporary connectivity errors are retried without overlapping polls.
+        // Retry transient network failures, without overlapping requests.
       } finally {
         if (!stopped) timer = window.setTimeout(() => void poll(), 1000);
       }
@@ -271,9 +267,11 @@ export function AuthProvider({
     return () => {
       stopped = true;
       controller.abort();
+      off();
       if (timer !== undefined) window.clearTimeout(timer);
+      for (const event of events) window.removeEventListener(event, activity, true);
     };
-  }, [api, boundary]);
+  }, [api, boundary, logout]);
 
   const refresh = useCallback(
     async (signal?: AbortSignal) => {
