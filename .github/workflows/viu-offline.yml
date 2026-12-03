@@ -1,0 +1,80 @@
+name: VIU ARM64 offline bundle
+
+on:
+  push:
+    branches: [viu/arm64-offline-build]
+    paths: [".github/workflows/viu-offline.yml"]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      SOURCE_SHA: 27a779b0713de3edee21b56eddae376913470f37
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+      - name: Require successful CI for merged main commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 40); do
+            if python3 scripts/verify-ci-run.py ci.yml "$SOURCE_SHA"; then
+              exit 0
+            fi
+            sleep 30
+          done
+          exit 1
+      - uses: docker/setup-buildx-action@v4
+      - name: Build only the native ARM64 unified image
+        run: |
+          docker buildx bake unified --set '*.platform=linux/arm64' \
+            --set 'unified.tags=printstash-viu:rfid' \
+            --set "unified.labels.org.opencontainers.image.revision=$SOURCE_SHA" \
+            --set 'unified.cache-from=type=gha,scope=printstash-arm64' --load
+          test "$(docker image inspect -f '{{.Architecture}}' printstash-viu:rfid)" = arm64
+      - name: Smoke-test the final image
+        run: bash backend/scripts/test-unified-image.sh printstash-viu:rfid
+      - name: Stage deployment files and ARM64 Debian Trixie wheels
+        run: |
+          mkdir -p bundle/wheels
+          cp scripts/viu/* bundle/
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD/bundle/wheels:/wheels" debian:trixie-slim bash -euxc '
+              apt-get update
+              apt-get install -y --no-install-recommends python3 python3-dev python3-venv build-essential
+              python3 -m venv /tmp/build
+              /tmp/build/bin/pip wheel --wheel-dir /wheels mfrc522 RPi.GPIO spidev
+              python3 -m venv /tmp/check
+              /tmp/check/bin/pip install --no-index --find-links /wheels mfrc522 RPi.GPIO spidev
+              /tmp/check/bin/pip check
+              chmod a+r /wheels/*.whl
+            '
+          printf '%s\n' "$SOURCE_SHA" > bundle/SOURCE_COMMIT
+          printf '%s\n' 'For a Raspberry Pi running 64-bit Raspberry Pi OS Trixie.' \
+            'Verify: sha256sum -c SHA256SUMS' \
+            'Extract image: gzip -dk printstash-arm64.tar.gz' \
+            'Install from an administrator terminal, with no active print jobs:' \
+            'sudo bash install_offline.sh /absolute/path/to/docker-compose.yml printstash-arm64.tar' \
+            'Existing Docker and Compose, Chromium, Python 3 with venv, SPI and GPIO must be configured.' \
+            'Hardware, local account setup and installation must be validated on the Pi.' > bundle/README.txt
+      - name: Export offline image and checksums
+        run: |
+          docker save printstash-viu:rfid | gzip -1 > bundle/printstash-arm64.tar.gz
+          cd bundle
+          sha256sum *.py *.sh *.service *.txt SOURCE_COMMIT wheels/*.whl printstash-arm64.tar.gz > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: printstash-viu-arm64-offline
+          path: bundle/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
