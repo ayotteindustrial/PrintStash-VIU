@@ -70,6 +70,8 @@ def create_access_token(
     scope: str,
     expires_delta: timedelta | None = None,
     auth_version: int = 0,
+    *,
+    rfid_card: str | None = None,
 ) -> str:
     expire = datetime.now(timezone.utc) + (
         expires_delta
@@ -85,6 +87,8 @@ def create_access_token(
         "jti": token_id,
         "exp": expire,
     }
+    if rfid_card is not None:
+        payload["rfid_card"] = rfid_card
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
