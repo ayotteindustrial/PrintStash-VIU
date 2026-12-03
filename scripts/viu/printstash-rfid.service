@@ -1,0 +1,21 @@
+[Unit]
+Description=PrintStash VIU RFID reader
+After=network.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=printstash-rfid
+SupplementaryGroups=spi gpio
+Environment=VIU_RFID_READER_SECRET_FILE=/etc/printstash-viu/reader.secret
+ExecStart=/opt/printstash-viu/venv/bin/python /opt/printstash-viu/rfid_reader.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -228,22 +228,21 @@ describe("AppShell", () => {
     });
   });
 
-  describe("an admin-only route", () => {
+  describe("printer access and administrator-only routes", () => {
     it("lets an admin onto the printers page", async () => {
       renderShell({ at: "/printers" });
 
       expect(await screen.findByText("at /printers")).toBeInTheDocument();
     });
 
-    it("puts a member back on the vault", async () => {
-      // Hiding the nav link is not enough: a bookmark, a shared URL and the
-      // back button all arrive without ever touching the nav.
+    it("lets a member open the printers page", async () => {
+      // Server-side permissions determine which printers the member can use.
       renderShell({ at: "/printers", auth: memberSession() });
 
-      expect(await screen.findByText("at /")).toBeInTheDocument();
+      expect(await screen.findByText("at /printers")).toBeInTheDocument();
     });
 
-    it("keeps a member off the statistics page too", async () => {
+    it("keeps a member off the statistics page", async () => {
       renderShell({ at: "/statistics", auth: memberSession() });
 
       expect(await screen.findByText("at /")).toBeInTheDocument();

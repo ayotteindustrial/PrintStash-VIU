@@ -17,6 +17,9 @@ that far.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import time
 from typing import Any
 
 import pytest
@@ -24,9 +27,14 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 import app.runtime.maintenance as backup_maintenance
+from app.api.v1 import auth
 from app.db.models import ApiKey, RefreshToken, User
 from app.modules.identity import oidc
-from app.modules.identity.auth import ACCESS_BLOCKLIST, create_api_key
+from app.modules.identity.auth import (
+    ACCESS_BLOCKLIST,
+    create_api_key,
+    verify_access_token,
+)
 from tests.factories import build_user
 
 PASSWORD = "Password123"
@@ -603,3 +611,107 @@ class TestBrowserCacheBoundary:
 
         assert response.status_code == 200, response.text
         assert response.headers["clear-site-data"] == '"cache"'
+
+
+BASE = "/api/v1/auth"
+READER = {"X-RFID-Secret": "r" * 48}
+BROWSER = {"X-RFID-Secret": "b" * 48}
+
+
+def digest(uid):
+    return hashlib.sha256(str(uid).encode()).hexdigest()
+
+
+@pytest.fixture
+def cards(client, db_session, monkeypatch, tmp_path):
+    monkeypatch.setenv("VIU_RFID_READER_SECRET", READER["X-RFID-Secret"])
+    monkeypatch.setenv("VIU_RFID_BROWSER_SECRET", BROWSER["X-RFID-Secret"])
+    path = tmp_path / "cards.json"
+    monkeypatch.setenv("VIU_RFID_MAP", str(path))
+    monkeypatch.setattr(auth, "_rfid_pending", None)
+    for username in ("00123", "00456"):
+        build_user(db_session, username=username, password="Password123",
+                   superuser=False, active=True)
+    build_user(db_session, username="admin-card", password="Password123",
+               superuser=True, active=True)
+    path.write_text(json.dumps({
+        digest(123): "00123", digest(456): "00456", digest(789): "admin-card"
+    }))
+    return path
+
+
+def scan(client, uid):
+    response = client.post(BASE + "/rfid/scan", json={"uid": str(uid)}, headers=READER)
+    assert response.status_code == 200, response.text
+    response = client.get(BASE + "/rfid/pending", headers=BROWSER)
+    assert response.status_code == 200, response.text
+    ticket = response.json()["ticket"]
+    assert ticket
+    return ticket
+
+
+def exchange(client, ticket):
+    return client.post(BASE + "/rfid/exchange", json={"ticket": ticket}, headers=BROWSER)
+
+
+class TestRfid:
+    def test_rejects_invalid_credentials(self, client, cards):
+        assert client.post(BASE + "/rfid/scan", json={"uid": "123"}).status_code == 403
+        assert client.post(BASE + "/rfid/scan", json={"uid": "123"}, headers=BROWSER).status_code == 403
+        assert client.get(BASE + "/rfid/pending", headers=READER).status_code == 403
+        assert client.get(BASE + "/rfid/pending").status_code == 403
+
+
+    def test_rfid_disabled_without_configuration(self, client, cards, monkeypatch):
+        monkeypatch.delenv("VIU_RFID_READER_SECRET")
+        assert client.get(BASE + "/rfid/pending", headers=BROWSER).status_code == 403
+
+
+    def test_single_use_ticket(self, client, cards):
+        ticket = scan(client, 123)
+        result = exchange(client, ticket)
+        assert result.status_code == 200, result.text
+        assert "httponly" in result.headers["set-cookie"].lower()
+        assert client.get(BASE + "/me").json()["username"] == "00123"
+        assert exchange(client, ticket).status_code == 401
+
+
+    def test_disallowed_cards_rejected(self, client, cards):
+        for uid in ("999", "789"):
+            result = client.post(BASE + "/rfid/scan", json={"uid": uid}, headers=READER)
+            assert result.status_code == 401
+        assert client.get(BASE + "/rfid/pending", headers=BROWSER).json()["ticket"] is None
+
+
+    def test_card_revoked_after_scan(self, client, cards):
+        ticket = scan(client, 123)
+        cards.write_text("{}")
+        assert exchange(client, ticket).status_code == 401
+
+
+    def test_expired_ticket(self, client, cards, monkeypatch):
+        ticket = scan(client, 123)
+        pending = auth._rfid_pending
+        monkeypatch.setattr(auth, "_rfid_pending", (pending[0], pending[1], time.monotonic() - 1, pending[3]))
+        assert exchange(client, ticket).status_code == 401
+
+
+    def test_account_switch_retires_old_token(self, client, cards):
+        assert exchange(client, scan(client, 123)).status_code == 200
+        previous = client.cookies.get("printstash_session")
+        assert exchange(client, scan(client, 456)).status_code == 200
+        assert client.get(BASE + "/me").json()["username"] == "00456"
+        assert verify_access_token(previous) is None
+
+
+    def test_activity_renews_short_session(self, client, cards):
+        assert exchange(client, scan(client, 123)).status_code == 200
+        previous = client.cookies.get("printstash_session")
+        claims = verify_access_token(previous)
+        assert 0 < claims["exp"] - time.time() <= 180
+        response = client.post(BASE + "/rfid/keepalive", json={}, headers=BROWSER)
+        assert response.status_code == 200, response.text
+        renewed = client.cookies.get("printstash_session")
+        assert renewed != previous
+        assert verify_access_token(previous) is None
+        assert 0 < verify_access_token(renewed)["exp"] - time.time() <= 180

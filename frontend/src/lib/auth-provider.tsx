@@ -18,8 +18,51 @@ import {
   type SessionRequest,
 } from "@/lib/session-transport";
 import { markStartup } from "@/lib/startup-timing";
+import { KioskIdle, KIOSK_DEADLINE_KEY } from "@/lib/kiosk-idle";
 
 const SERVER_AUTH_API: AuthApi = { login: apiLogin, logout: apiLogout, getMe };
+
+type RfidEndpoint = "pending" | "exchange" | "keepalive" | "logout";
+
+interface RfidExchangeRequest {
+  ticket: string;
+}
+
+async function readRfidTicket(response: Response): Promise<string | null> {
+  const value: unknown = await response.json();
+  if (!(value instanceof Object) || !("ticket" in value)) return null;
+  const ticket = value.ticket;
+  if (ticket === null || String(ticket) !== ticket) return null;
+  const decoded = String(ticket);
+  return /^[A-Za-z0-9_-]{32,128}$/.test(decoded) ? decoded : null;
+}
+
+async function readRfidUser(response: Response): Promise<StoredUser | null> {
+  const value: unknown = await response.json();
+  if (!(value instanceof Object) || !("user" in value)) return null;
+  const user = value.user;
+  if (
+    !(user instanceof Object) ||
+    !("id" in user) ||
+    !Number.isInteger(user.id) ||
+    Number(user.id) <= 0 ||
+    !("username" in user) ||
+    String(user.username) !== user.username ||
+    !String(user.username) ||
+    !("is_superuser" in user) ||
+    user.is_superuser !== false ||
+    !("email" in user) ||
+    (user.email !== null && String(user.email) !== user.email)
+  ) {
+    return null;
+  }
+  return {
+    id: Number(user.id),
+    username: String(user.username),
+    email: user.email === null ? null : String(user.email),
+    is_superuser: false,
+  };
+}
 
 export function AuthProvider({
   children,
@@ -160,6 +203,114 @@ export function AuthProvider({
     setUser(null);
     await run((request) => api.logout({ signal: request.signal }));
   }, [api, run]);
+
+  // One serial request loop per kiosk; normal remote sessions are unchanged.
+  useEffect(() => {
+    if (api !== SERVER_AUTH_API) return;
+    if (!["127.0.0.1", "localhost"].includes(window.location.hostname)) return;
+    if (sessionStorage.getItem("printstash.viu.kiosk") !== "1") return;
+    const secret = sessionStorage.getItem("printstash.viu.rfidSecret");
+    if (!secret || secret.length < 32) return;
+    const controller = new AbortController();
+    const headers = { "X-RFID-Secret": secret };
+    const cardKey = "printstash.viu.rfidSession";
+    const saved = sessionStorage.getItem(KIOSK_DEADLINE_KEY);
+    const idle = new KioskIdle(Date.now(), saved === null ? undefined : Number(saved));
+    let stopped = false;
+    let timer: number | undefined;
+    const persist = () => sessionStorage.setItem(KIOSK_DEADLINE_KEY, String(idle.deadline));
+    const events = ["pointerdown", "pointermove", "keydown", "touchstart", "wheel"];
+    const activity = (event: Event) => {
+      if (getUser() && idle.activity(Date.now(), event.isTrusted)) persist();
+    };
+    for (const event of events) {
+      window.addEventListener(event, activity, { passive: true, capture: true });
+    }
+    const off = onAuthChange(() => {
+      idle.reset(Date.now());
+      persist();
+      if (!getUser()) sessionStorage.removeItem(cardKey);
+    });
+    const request = (path: RfidEndpoint, body?: RfidExchangeRequest) => {
+      const requestHeaders = new Headers(headers);
+      if (body !== undefined) requestHeaders.set("Content-Type", "application/json");
+      return fetch("/api/v1/auth/rfid/" + path, {
+        method: path === "pending" ? "GET" : "POST",
+        headers: requestHeaders,
+        credentials: "same-origin",
+        cache: "no-store",
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
+      });
+    };
+    const exitSession = async () => {
+      stopped = true;
+      try {
+        await request("logout");
+      } finally {
+        sessionStorage.removeItem(cardKey);
+        sessionStorage.removeItem(KIOSK_DEADLINE_KEY);
+        clearLogin();
+        window.location.replace("/login");
+      }
+    };
+    const poll = async () => {
+      try {
+        const current = getUser();
+        if (current && idle.expired(Date.now())) {
+          await exitSession();
+          return;
+        }
+        const pending = await request("pending");
+        if (stopped || !pending.ok) return;
+        const ticket = await readRfidTicket(pending);
+        if (ticket && !stopped) {
+          // The server returns
+          // the verified identity in the same response as the new session.
+          const exchange = await request("exchange", { ticket });
+          if (stopped || !exchange.ok) return;
+          const me = await readRfidUser(exchange).catch(() => null);
+          if (stopped) return;
+          if (!me) {
+            await exitSession();
+            return;
+          }
+          stopped = true;
+          storeLogin("", me);
+          sessionStorage.setItem(cardKey, String(me.id));
+          idle.reset(Date.now());
+          persist();
+          window.location.replace("/");
+          return;
+        }
+        // Only an RFID-issued session is renewable. Password sessions still
+        // receive the same local inactivity timeout.
+        if (
+          current &&
+          sessionStorage.getItem(cardKey) === String(current.id) &&
+          idle.shouldRenew(Date.now())
+        ) {
+          const sentActivity = idle.lastActivity;
+          const renewal = await request("keepalive");
+          if (renewal.ok) idle.lastRenewed = sentActivity;
+          else if (renewal.status === 401 || renewal.status === 403) await exitSession();
+        }
+      } catch {
+        // Temporary connection failures are retried; the server token expires
+        // independently if the browser cannot renew it.
+      } finally {
+        if (!stopped) timer = window.setTimeout(() => void poll(), 1000);
+      }
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      controller.abort();
+      off();
+      if (timer !== undefined) window.clearTimeout(timer);
+      for (const event of events) window.removeEventListener(event, activity, true);
+    };
+  }, [api, boundary]);
 
   const refresh = useCallback(
     async (signal?: AbortSignal) => {

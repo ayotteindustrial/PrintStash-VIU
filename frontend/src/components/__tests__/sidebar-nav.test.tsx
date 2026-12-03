@@ -168,12 +168,11 @@ describe("SidebarNav", () => {
       expect(link.querySelector("svg")).toHaveClass("lucide-printer-3d");
     });
 
-    it("leaves printers out for a member", () => {
-      // A member who clicks it is bounced straight back, which reads as the app
-      // being broken rather than as the page being off-limits.
+    it("shows the printers link for a member", () => {
+      // VIU members can access printers subject to server-side permissions.
       renderNav({ auth: memberSession() });
 
-      expect(screen.queryByRole("link", { name: /Printers/i })).toBeNull();
+      expect(screen.getByRole("link", { name: /Printers/i })).toHaveAttribute("href", "/printers");
     });
   });
 
