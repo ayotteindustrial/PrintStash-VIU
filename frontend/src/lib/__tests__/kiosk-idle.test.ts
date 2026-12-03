@@ -1,3 +1,8 @@
+/*
+ * A kiosk session must expire without physical activity, including after reload.
+ * Renewal cannot resurrect an expired session or treat synthetic events as activity.
+ */
+
 import { describe, expect, it } from "vitest";
 import { KioskIdle, KIOSK_IDLE_MS } from "@/lib/kiosk-idle";
 
@@ -26,7 +31,7 @@ describe("kiosk inactivity", () => {
     expect(idle.expired(start + 180_000)).toBe(true);
   });
 
-  it("renews only after activity and rate limits subsequent renewals", () => {
+  it("rate limits activity-driven renewals", () => {
     const idle = new KioskIdle(start);
     idle.activity(start + 1000, true);
     expect(idle.shouldRenew(start + 1000)).toBe(true);
