@@ -9,9 +9,10 @@ export class KioskIdle {
   lastRenewed = 0;
 
   constructor(now: number, savedDeadline?: number) {
-    this.deadline = savedDeadline !== undefined && Number.isFinite(savedDeadline)
-      ? Math.min(savedDeadline, now + KIOSK_IDLE_MS)
-      : now + KIOSK_IDLE_MS;
+    this.deadline =
+      savedDeadline !== undefined && Number.isFinite(savedDeadline)
+        ? Math.min(savedDeadline, now + KIOSK_IDLE_MS)
+        : now + KIOSK_IDLE_MS;
   }
 
   reset(now: number) {
@@ -32,8 +33,10 @@ export class KioskIdle {
   }
 
   shouldRenew(now: number) {
-    return !this.expired(now) &&
+    return (
+      !this.expired(now) &&
       this.lastActivity > this.lastRenewed &&
-      now - this.lastRenewed >= KIOSK_RENEW_MS;
+      now - this.lastRenewed >= KIOSK_RENEW_MS
+    );
   }
 }
