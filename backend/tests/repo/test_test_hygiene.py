@@ -229,9 +229,9 @@ def _mirror_of(module: Path) -> Path | None:
                 )
                 return next(
                     (
-                        root / f"{stem}.py"
+                        root / Path(*relative.parts[2:-1]) / f"{stem}.py"
                         for root in scripts
-                        if (root / f"{stem}.py").exists()
+                        if (root / Path(*relative.parts[2:-1]) / f"{stem}.py").exists()
                     ),
                     None,
                 )
@@ -293,6 +293,12 @@ class TestSuiteHygiene:
         assert (
             _mirror_of(TESTS_ROOT / "integration/scripts/test_bench_thumbnails.py")
             == TESTS_ROOT.parent / "scripts/bench_thumbnails.py"
+        )
+
+    def test_nested_repository_script_retains_its_mirror(self):
+        assert (
+            _mirror_of(TESTS_ROOT / "unit/scripts/viu/test_register_rfid.py")
+            == TESTS_ROOT.parent.parent / "scripts/viu/register_rfid.py"
         )
 
     @pytest.mark.parametrize("module", _all_test_modules(), ids=_relative)
