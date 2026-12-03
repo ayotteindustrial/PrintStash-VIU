@@ -162,7 +162,6 @@ export function AuthProvider({
     await run((request) => api.logout({ signal: request.signal }));
   }, [api, run]);
 
-
   // One serial request loop per kiosk; normal remote sessions are unchanged.
   useEffect(() => {
     if (api !== SERVER_AUTH_API) return;
@@ -182,8 +181,9 @@ export function AuthProvider({
     const activity = (event: Event) => {
       if (getUser() && idle.activity(Date.now(), event.isTrusted)) persist();
     };
-    for (const event of events)
+    for (const event of events) {
       window.addEventListener(event, activity, { passive: true, capture: true });
+    }
     const off = onAuthChange(() => {
       idle.reset(Date.now());
       persist();
@@ -192,7 +192,10 @@ export function AuthProvider({
     const request = (path: string, body?: object) =>
       fetch("/api/v1/auth/rfid/" + path, {
         method: body === undefined ? "GET" : "POST",
-        headers: { ...headers, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        headers: {
+          ...headers,
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
         credentials: "same-origin",
         cache: "no-store",
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -226,13 +229,21 @@ export function AuthProvider({
           if (stopped || !exchange.ok) return;
           const { user: me } = (await exchange.json()) as { user: StoredUser };
           if (stopped) return;
-          if (!me || !Number.isInteger(me.id) || typeof me.username !== "string" || me.is_superuser) {
+          if (
+            !me ||
+            !Number.isInteger(me.id) ||
+            typeof me.username !== "string" ||
+            me.is_superuser
+          ) {
             await exitSession();
             return;
           }
           stopped = true;
           storeLogin("", {
-            id: me.id, username: me.username, email: me.email, is_superuser: false,
+            id: me.id,
+            username: me.username,
+            email: me.email,
+            is_superuser: false,
           });
           sessionStorage.setItem(cardKey, String(me.id));
           idle.reset(Date.now());
@@ -242,8 +253,11 @@ export function AuthProvider({
         }
         // Only an RFID-issued session is renewable. Password sessions still
         // receive the same local inactivity timeout.
-        if (current && sessionStorage.getItem(cardKey) === String(current.id) &&
-            idle.shouldRenew(Date.now())) {
+        if (
+          current &&
+          sessionStorage.getItem(cardKey) === String(current.id) &&
+          idle.shouldRenew(Date.now())
+        ) {
           const sentActivity = idle.lastActivity;
           const renewal = await request("keepalive", {});
           if (renewal.ok) idle.lastRenewed = sentActivity;
