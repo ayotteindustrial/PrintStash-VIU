@@ -18,6 +18,7 @@ import {
   type SessionRequest,
 } from "@/lib/session-transport";
 import { markStartup } from "@/lib/startup-timing";
+import { KioskIdle, KIOSK_DEADLINE_KEY } from "@/lib/kiosk-idle";
 
 const SERVER_AUTH_API: AuthApi = { login: apiLogin, logout: apiLogout, getMe };
 
@@ -162,34 +163,31 @@ export function AuthProvider({
   }, [api, run]);
 
 
-  // Kiosk activity and login polling share one serial request loop, avoiding
-  // simultaneous cookie renewal and card exchanges.
+  // One serial request loop per kiosk; normal remote sessions are unchanged.
   useEffect(() => {
     if (api !== SERVER_AUTH_API) return;
-    if (window.location.hostname !== "127.0.0.1" && window.location.hostname !== "localhost") return;
+    if (!["127.0.0.1", "localhost"].includes(window.location.hostname)) return;
     if (sessionStorage.getItem("printstash.viu.kiosk") !== "1") return;
     const secret = sessionStorage.getItem("printstash.viu.rfidSecret");
     if (!secret || secret.length < 32) return;
     const controller = new AbortController();
     const headers = { "X-RFID-Secret": secret };
-    const idleMs = 180_000;
-    let deadline = Date.now() + idleMs;
-    let lastRenewed = 0;
-    let lastActivity = 0;
+    const cardKey = "printstash.viu.rfidSession";
+    const saved = sessionStorage.getItem(KIOSK_DEADLINE_KEY);
+    const idle = new KioskIdle(Date.now(), saved === null ? undefined : Number(saved));
     let stopped = false;
     let timer: number | undefined;
+    const persist = () => sessionStorage.setItem(KIOSK_DEADLINE_KEY, String(idle.deadline));
     const events = ["pointerdown", "pointermove", "keydown", "touchstart", "wheel"];
     const activity = (event: Event) => {
-      if (!event.isTrusted || !getUser() || Date.now() >= deadline) return;
-      lastActivity = Date.now();
-      deadline = lastActivity + idleMs;
+      if (getUser() && idle.activity(Date.now(), event.isTrusted)) persist();
     };
     for (const event of events)
       window.addEventListener(event, activity, { passive: true, capture: true });
     const off = onAuthChange(() => {
-      deadline = Date.now() + idleMs;
-      lastActivity = 0;
-      lastRenewed = 0;
+      idle.reset(Date.now());
+      persist();
+      if (!getUser()) sessionStorage.removeItem(cardKey);
     });
     const request = (path: string, body?: object) =>
       fetch("/api/v1/auth/rfid/" + path, {
@@ -198,67 +196,62 @@ export function AuthProvider({
         credentials: "same-origin",
         cache: "no-store",
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: controller.signal,
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
       });
+    const exitSession = async () => {
+      stopped = true;
+      try {
+        await request("logout", {});
+      } finally {
+        sessionStorage.removeItem(cardKey);
+        sessionStorage.removeItem(KIOSK_DEADLINE_KEY);
+        clearLogin();
+        window.location.replace("/login");
+      }
+    };
     const poll = async () => {
       try {
         const current = getUser();
-        if (current && Date.now() >= deadline) {
-          stopped = true;
-          try {
-            await logout();
-          } finally {
-            window.location.replace("/login");
-          }
+        if (current && idle.expired(Date.now())) {
+          await exitSession();
           return;
         }
         const pending = await request("pending");
         if (stopped || !pending.ok) return;
         const { ticket } = (await pending.json()) as { ticket: string | null };
         if (ticket && !stopped) {
+          // The server returns
+          // the verified identity in the same response as the new session.
           const exchange = await request("exchange", { ticket });
           if (stopped || !exchange.ok) return;
-          // Cancel requests and clear the previous user's cached state as soon
-          // as the session cookie changes, before retrieving the new profile.
-          clearLogin();
-          const profile = await fetch("/api/v1/auth/me", {
-            credentials: "same-origin", cache: "no-store", signal: controller.signal,
-          });
+          const { user: me } = (await exchange.json()) as { user: StoredUser };
           if (stopped) return;
-          if (!profile.ok) {
-            stopped = true;
-            window.location.replace("/login");
-            return;
-          }
-          const me = (await profile.json()) as StoredUser;
-          if (stopped) return;
-          if (!Number.isInteger(me.id) || typeof me.username !== "string" || me.is_superuser) {
-            stopped = true;
-            window.location.replace("/login");
+          if (!me || !Number.isInteger(me.id) || typeof me.username !== "string" || me.is_superuser) {
+            await exitSession();
             return;
           }
           stopped = true;
           storeLogin("", {
             id: me.id, username: me.username, email: me.email, is_superuser: false,
           });
+          sessionStorage.setItem(cardKey, String(me.id));
+          idle.reset(Date.now());
+          persist();
           window.location.replace("/");
           return;
         }
-        // Renew only following real user interaction, no more than once every
-        // 30 seconds. The server token also expires when the browser crashes.
-        if (current && !current.is_superuser && lastActivity > lastRenewed &&
-            Date.now() - lastRenewed >= 30_000) {
-          const sentActivity = lastActivity;
+        // Only an RFID-issued session is renewable. Password sessions still
+        // receive the same local inactivity timeout.
+        if (current && sessionStorage.getItem(cardKey) === String(current.id) &&
+            idle.shouldRenew(Date.now())) {
+          const sentActivity = idle.lastActivity;
           const renewal = await request("keepalive", {});
-          if (renewal.ok) lastRenewed = sentActivity;
-          else if (renewal.status === 401) {
-            stopped = true;
-            clearLogin();
-            window.location.replace("/login");
-          }
+          if (renewal.ok) idle.lastRenewed = sentActivity;
+          else if (renewal.status === 401 || renewal.status === 403) await exitSession();
         }
       } catch {
-        // Retry transient network failures, without overlapping requests.
+        // Temporary connection failures are retried; the server token expires
+        // independently if the browser cannot renew it.
       } finally {
         if (!stopped) timer = window.setTimeout(() => void poll(), 1000);
       }
@@ -271,7 +264,7 @@ export function AuthProvider({
       if (timer !== undefined) window.clearTimeout(timer);
       for (const event of events) window.removeEventListener(event, activity, true);
     };
-  }, [api, boundary, logout]);
+  }, [api, boundary]);
 
   const refresh = useCallback(
     async (signal?: AbortSignal) => {
