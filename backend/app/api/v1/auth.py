@@ -44,6 +44,7 @@ from app.modules.identity.auth import (
     revoke_access_token,
     revoke_api_key,
     rotate_refresh_token,
+    verify_access_token,
 )
 from app.runtime.maintenance import (
     begin_mutating_operation,
@@ -495,12 +496,13 @@ def rfid_exchange(
         scope="write",
         expires_delta=timedelta(minutes=3),
         auth_version=user.auth_version,
+        rfid_card=pending[3],
     )
     set_session_cookie(response, token)
     response.headers["Clear-Site-Data"] = CLEAR_BROWSER_CACHE
     response.headers["Cache-Control"] = "no-store"
     _rfid_log.info("RFID login for user %s", user.id)
-    return {"ok": True}
+    return {"user": UserRead.model_validate(user).model_dump(mode="json")}
 
 
 @router.post("/rfid/keepalive")
@@ -510,9 +512,19 @@ def rfid_keepalive(
     current_user: User = Depends(require_user),
 ) -> dict:
     _rfid_authorize(request, "BROWSER")
-    if current_user.is_superuser:
-        raise HTTPException(status_code=403, detail="rfid_not_authorized")
     previous = extract_access_token(request)
+    claims = verify_access_token(previous) if previous else None
+    card = claims.get("rfid_card") if claims else None
+    if (
+        current_user.is_superuser
+        or not claims
+        or claims.get("scope") != "write"
+        or not isinstance(card, str)
+        or _rfid_mapping().get(card) != current_user.username
+    ):
+        if previous and card:
+            revoke_access_token(previous)
+        raise HTTPException(status_code=401, detail="rfid_session_invalid")
     if previous:
         revoke_access_token(previous)
     token = create_access_token(
@@ -521,7 +533,21 @@ def rfid_keepalive(
         scope="write",
         expires_delta=timedelta(minutes=3),
         auth_version=current_user.auth_version,
+        rfid_card=card,
     )
     set_session_cookie(response, token)
+    response.headers["Cache-Control"] = "no-store"
+    return {"ok": True}
+
+
+@router.post("/rfid/logout")
+def rfid_logout(request: Request, response: Response) -> dict:
+    """Clear this kiosk's cookie even when its access token has expired."""
+    _rfid_authorize(request, "BROWSER")
+    previous = extract_access_token(request)
+    if previous:
+        revoke_access_token(previous)
+    clear_session_cookie(response)
+    response.headers["Clear-Site-Data"] = CLEAR_BROWSER_CACHE
     response.headers["Cache-Control"] = "no-store"
     return {"ok": True}
