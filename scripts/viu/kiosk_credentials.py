@@ -62,14 +62,15 @@ def browser(path):
         (extension / "manifest.json").write_text(json.dumps({
             "manifest_version": 3, "name": "VIU kiosk bootstrap", "version": "1.0",
             "content_scripts": [{
-                "matches": ["http://127.0.0.1:3000/*"],
+                "matches": ["http://127.0.0.1/*"],
                 "js": ["bootstrap.js"], "run_at": "document_start",
                 "world": "MAIN",
             }],
         }))
         (extension / "bootstrap.js").write_text(
+            "if (location.origin === 'http://127.0.0.1:3000') {"
             "sessionStorage.setItem('printstash.viu.kiosk','1');"
-            "sessionStorage.setItem('printstash.viu.rfidSecret'," + json.dumps(secret) + ");"
+            "sessionStorage.setItem('printstash.viu.rfidSecret'," + json.dumps(secret) + ");}"
         )
         subprocess.run([
             "/usr/bin/chromium", "--kiosk", "--password-store=basic",
