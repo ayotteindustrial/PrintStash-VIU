@@ -30,7 +30,11 @@ import app.runtime.maintenance as backup_maintenance
 from app.api.v1 import auth
 from app.db.models import ApiKey, RefreshToken, User
 from app.modules.identity import oidc
-from app.modules.identity.auth import ACCESS_BLOCKLIST, create_api_key, verify_access_token
+from app.modules.identity.auth import (
+    ACCESS_BLOCKLIST,
+    create_api_key,
+    verify_access_token,
+)
 from tests.factories import build_user
 
 PASSWORD = "Password123"
