@@ -3,7 +3,6 @@
 import argparse
 import csv
 import getpass
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -47,35 +46,30 @@ def main():
     parser.add_argument("--admin", required=True)
     parser.add_argument("--collection", type=int, action="append", required=True)
     parser.add_argument("--printer", type=int, action="append", required=True)
-    parser.add_argument("--mapping", type=Path, required=True,
-                        help="Host-side RFID JSON map; must be mounted/readable at backend VIU_RFID_MAP")
+    parser.add_argument("--registry", type=Path, required=True, help="Private student name registry")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     with args.csv.open(newline="", encoding="utf-8-sig") as source:
         reader = csv.DictReader(source)
-        if not {"username", "rfid_uid"} <= set(reader.fieldnames or []):
-            parser.error("CSV requires username,rfid_uid; optional email,password")
+        if not {"name", "student_id"} <= set(reader.fieldnames or []):
+            parser.error("CSV requires name,student_id")
         rows = list(reader)
-    mapping = json.loads(args.mapping.read_text()) if args.mapping.exists() else {}
-    if not isinstance(mapping, dict):
-        parser.error("Invalid mapping JSON")
-    seen_users, seen_cards = set(), set()
+    registry = json.loads(args.registry.read_text()) if args.registry.exists() else {}
+    if not isinstance(registry, dict):
+        parser.error("Invalid student registry")
+    seen = set()
     for row in rows:
-        name = row["username"].strip()
-        uid = row["rfid_uid"].strip()
-        if not 3 <= len(name) <= 128 or not re.fullmatch(r"[0-9]{1,20}", uid):
-            parser.error("Invalid username or decimal UID")
-        digest = hashlib.sha256(str(int(uid)).encode()).hexdigest()
-        if name in seen_users or digest in seen_cards or mapping.get(digest, name) != name:
-            parser.error("Duplicate username/card or card already assigned")
-        if row.get("password") and not 8 <= len(row["password"]) <= 256:
-            parser.error("Passwords must be 8-256 characters")
-        seen_users.add(name)
-        seen_cards.add(digest)
-        row["username"], row["digest"] = name, digest
+        student_id = (row["student_id"] or "").strip()
+        name = (row["name"] or "").strip()
+        if not re.fullmatch(r"[0-9]{3,128}", student_id) or "," not in name or not all(part.strip() for part in name.split(",", 1)):
+            parser.error("Expected a numeric student ID and name in Lastname, Firstname format")
+        if student_id in seen:
+            parser.error("Duplicate student ID: " + student_id)
+        seen.add(student_id)
+        row["username"], row["name"] = student_id, name
     print(f"{len(rows)} students; collections {args.collection}; printers {args.printer}")
     if not args.apply:
-        print("Dry run: no accounts or mappings changed")
+        print("Dry run: no accounts or registry changed")
         return
     token = call("POST", "/auth/login", {"username": args.admin,
                  "password": getpass.getpass("Admin password: ")})["access_token"]
@@ -94,20 +88,21 @@ def main():
             user = users.get(name)
             if user is None:
                 user = call("POST", "/admin/users", {
-                    "username": name, "email": row.get("email") or None,
-                    "password": row.get("password") or secrets.token_urlsafe(32),
+                    "username": name, "email": None,
+                    "password": secrets.token_urlsafe(32),
                 }, token)
             uid = user["id"]
             for cid in args.collection:
                 call("PUT", f"/collections/{cid}/permissions/{uid}", {"role": "edit"}, token)
             for pid in args.printer:
                 call("PUT", f"/printers/{pid}/permissions/{uid}", {"role": "print"}, token)
-            # Preserve previous mappings until all grants for this user succeed.
-            mapping[row["digest"]] = name
-            write_mapping(args.mapping, mapping)
+            registry[name] = row["name"]
+            write_mapping(args.registry, registry)
             print("Provisioned:", name)
     finally:
-        call("POST", "/auth/logout", {}, token)
+        # The normal logout endpoint invalidates every admin session; leave the
+        # short-lived API token in process memory only.
+        token = None
 
 
 if __name__ == "__main__":
