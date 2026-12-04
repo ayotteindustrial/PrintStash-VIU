@@ -21,7 +21,10 @@ jobs:
         run: |
           node --test scripts/viu/nodered-controller.test.cjs
           node --check scripts/viu/nodered-settings.js
-          bash -n scripts/viu/install_nodered.sh
+          bash -n scripts/viu/install_nodered.sh scripts/viu/kiosk_lockdown.sh scripts/viu/install_offline.sh
+          bash -n scripts/viu/kiosk_lockdown.sh
+          bash -n scripts/viu/install_offline.sh
+          node -e 'const f = require("./scripts/viu/nodered-flows.json"); if (f.find(n => n.id === "viu-poll").repeat !== "0.25") process.exit(1)'
       - name: Build offline runtime
         run: |
           mkdir -p runtime/bin bundle

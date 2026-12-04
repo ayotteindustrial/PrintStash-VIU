@@ -10,13 +10,13 @@
     "id": "viu-poll",
     "type": "inject",
     "z": "viu-tab",
-    "name": "Poll PrintStash (1 s)",
+    "name": "Poll PrintStash (250 ms)",
     "props": [
       {
         "p": "payload"
       }
     ],
-    "repeat": "1",
+    "repeat": "0.25",
     "crontab": "",
     "once": true,
     "onceDelay": 0.2,

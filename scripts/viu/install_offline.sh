@@ -7,7 +7,7 @@ bundle="$(cd "$(dirname "$0")" && pwd)"
 compose="$(realpath "${1:?Usage: sudo bash install_offline.sh /path/to/docker-compose.yml /path/to/arm64-image.tar}")"
 image="$(realpath "${2:?Specify local ARM64 image archive}")"
 cd "$(dirname "$compose")"
-for cmd in docker python3 chromium systemctl getent; do command -v "$cmd" >/dev/null; done
+for cmd in docker python3 chromium labwc lightdm systemctl getent; do command -v "$cmd" >/dev/null; done
 docker compose version >/dev/null
 test "$(uname -m)" = aarch64
 test -f "$compose"
@@ -79,20 +79,6 @@ if ! docker cp "$cid:/data/." "$backup/data"; then
 fi
 cp -p "$compose" "$backup/"
 docker compose -f "$compose" -f "$override" up -d --pull never printstash
-install -d -m 0755 -o kiosk -g "$(id -gn kiosk)" /home/kiosk/.config/labwc
-autostart=/home/kiosk/.config/labwc/autostart
-if [[ -f "$autostart" ]]; then cp -p "$autostart" "$backup/autostart"; fi
-cat > "$autostart" <<'SH'
-#!/bin/sh
-(
-  while true; do
-    /usr/bin/python3 /opt/printstash-viu/kiosk_credentials.py browser
-    sleep 2
-  done
-) &
-SH
-chown kiosk:"$(id -gn kiosk)" "$autostart"
-chmod 0755 "$autostart"
 bash "$bundle/kiosk_lockdown.sh"
 systemctl enable --now printstash-rfid.service
 printf 'Installed. Backup: %s\nCompose override: %s\nReboot to start updated kiosk.\n' "$backup" "$override"
