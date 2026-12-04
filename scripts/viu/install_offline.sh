@@ -36,6 +36,9 @@ install -m 0755 "$bundle/"*.py /opt/printstash-viu/
 python3 -m venv --system-site-packages /opt/printstash-viu/venv
 /opt/printstash-viu/venv/bin/pip install --no-index --find-links "$bundle/wheels" mfrc522 RPi.GPIO spidev
 /opt/printstash-viu/venv/bin/python -c 'import mfrc522, RPi.GPIO, spidev'
+# umask 077 protects credentials, but the unprivileged reader needs its runtime.
+chmod -R a+rX /opt/printstash-viu/venv
+runuser -u printstash-rfid -- /opt/printstash-viu/venv/bin/python -c 'import mfrc522, RPi.GPIO, spidev'
 python3 /opt/printstash-viu/kiosk_credentials.py init
 install -d -m 0700 /var/lib/printstash-viu/students
 install -d -m 0750 -o root -g "$app_gid" /var/lib/printstash-viu/rfid
@@ -45,8 +48,9 @@ chown root:"$app_gid" "$map"
 chmod 0640 "$map"
 # Keep secrets in a root-readable Compose env file, not source control.
 envfile=/etc/printstash-viu/backend.env
-printf 'VIU_RFID_READER_SECRET=%s\nVIU_RFID_BROWSER_SECRET=%s\nVIU_RFID_MAP=/viu-rfid/rfid-users.json\n' \
-  "$(cat /etc/printstash-viu/reader.secret)" "$(cat /etc/printstash-viu/browser.secret)" > "$envfile"
+printf 'VIU_RFID_READER_SECRET=%s\nVIU_RFID_BROWSER_SECRET=%s\nVIU_RFID_MAP=/viu-rfid/rfid-users.json\nVIU_AUTOMATION_SECRET=%s\n' \
+  "$(cat /etc/printstash-viu/reader.secret)" "$(cat /etc/printstash-viu/browser.secret)" \
+  "$(cat /etc/printstash-viu/automation.secret)" > "$envfile"
 chmod 0600 "$envfile"
 # Archive must contain this explicitly tagged image; do not pull.
 docker load -i "$image"
