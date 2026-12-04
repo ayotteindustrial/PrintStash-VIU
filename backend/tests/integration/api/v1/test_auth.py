@@ -629,6 +629,10 @@ def cards(client, db_session, monkeypatch, tmp_path):
     path = tmp_path / "cards.json"
     monkeypatch.setenv("VIU_RFID_MAP", str(path))
     monkeypatch.setattr(auth, "_rfid_pending", None)
+    monkeypatch.setattr(auth, "_automation_session", None)
+    monkeypatch.setattr(auth, "_automation_sequence", 0)
+    monkeypatch.setattr(auth, "_automation_events", auth.deque(maxlen=128))
+    monkeypatch.setenv("VIU_AUTOMATION_SECRET", "a" * 48)
     for username in ("00123", "00456"):
         build_user(db_session, username=username, password="Password123",
                    superuser=False, active=True)
@@ -715,3 +719,33 @@ class TestRfid:
         assert renewed != previous
         assert verify_access_token(previous) is None
         assert 0 < verify_access_token(renewed)["exp"] - time.time() <= 180
+
+
+    def test_automation_requires_separate_credential(self, client, cards):
+        url = BASE + "/rfid/automation"
+        assert client.get(url).status_code == 403
+        assert client.get(url, headers=READER).status_code == 403
+        assert client.get(url, headers=BROWSER).status_code == 403
+        response = client.get(url, headers={"X-VIU-Automation-Secret": "a" * 48})
+        assert response.status_code == 200, response.text
+        assert response.json()["session"]["active"] is False
+
+    def test_automation_session_events(self, client, cards):
+        url = BASE + "/rfid/automation"
+        headers = {"X-VIU-Automation-Secret": "a" * 48}
+        rejected = client.post(BASE + "/rfid/scan", json={"uid": "999"}, headers=READER)
+        assert rejected.status_code == 401
+        assert exchange(client, scan(client, 123)).status_code == 200
+        result = client.get(url, headers=headers).json()
+        assert result["session"]["active"] is True
+        assert [event["kind"] for event in result["events"]] == [
+            "auth_failure", "auth_success"
+        ]
+        assert client.post(BASE + "/rfid/keepalive", headers=BROWSER).status_code == 200
+        assert client.get(url, headers=headers).json()["session"]["active"] is True
+        assert client.post(
+            BASE + "/rfid/logout?reason=timeout", headers=BROWSER
+        ).status_code == 200
+        result = client.get(url, headers=headers).json()
+        assert result["session"]["active"] is False
+        assert result["events"][-1]["reason"] == "timeout"

@@ -231,10 +231,10 @@ export function AuthProvider({
       persist();
       if (!getUser()) sessionStorage.removeItem(cardKey);
     });
-    const request = (path: RfidEndpoint, body?: RfidExchangeRequest) => {
+    const request = (path: RfidEndpoint, body?: RfidExchangeRequest, reason?: string) => {
       const requestHeaders = new Headers(headers);
       if (body !== undefined) requestHeaders.set("Content-Type", "application/json");
-      return fetch("/api/v1/auth/rfid/" + path, {
+      return fetch("/api/v1/auth/rfid/" + path + (reason ? "?reason=" + reason : ""), {
         method: path === "pending" ? "GET" : "POST",
         headers: requestHeaders,
         credentials: "same-origin",
@@ -243,10 +243,10 @@ export function AuthProvider({
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
       });
     };
-    const exitSession = async () => {
+    const exitSession = async (reason = "invalid") => {
       stopped = true;
       try {
-        await request("logout");
+        await request("logout", undefined, reason);
       } finally {
         sessionStorage.removeItem(cardKey);
         sessionStorage.removeItem(KIOSK_DEADLINE_KEY);
@@ -258,7 +258,7 @@ export function AuthProvider({
       try {
         const current = getUser();
         if (current && idle.expired(Date.now())) {
-          await exitSession();
+          await exitSession("timeout");
           return;
         }
         const pending = await request("pending");

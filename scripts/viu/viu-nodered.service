@@ -1,0 +1,25 @@
+[Unit]
+Description=VIU Node-RED hardware automation
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+User=viu-nodered
+Group=viu-nodered
+SupplementaryGroups=gpio
+EnvironmentFile=/etc/printstash-viu/nodered.env
+Environment=PATH=/opt/viu-nodered/bin:/opt/printstash-viu/venv/bin:/usr/bin:/bin
+WorkingDirectory=/var/lib/viu-nodered
+ExecStart=/opt/viu-nodered/bin/node /opt/viu-nodered/node_modules/node-red/red.js --userDir /var/lib/viu-nodered --settings /etc/printstash-viu/nodered-settings.js
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/viu-nodered
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

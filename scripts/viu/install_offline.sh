@@ -7,7 +7,7 @@ bundle="$(cd "$(dirname "$0")" && pwd)"
 compose="$(realpath "${1:?Usage: sudo bash install_offline.sh /path/to/docker-compose.yml /path/to/arm64-image.tar}")"
 image="$(realpath "${2:?Specify local ARM64 image archive}")"
 cd "$(dirname "$compose")"
-for cmd in docker python3 chromium systemctl getent; do command -v "$cmd" >/dev/null; done
+for cmd in docker python3 chromium labwc lightdm systemctl getent; do command -v "$cmd" >/dev/null; done
 docker compose version >/dev/null
 test "$(uname -m)" = aarch64
 test -f "$compose"
@@ -36,6 +36,9 @@ install -m 0755 "$bundle/"*.py /opt/printstash-viu/
 python3 -m venv --system-site-packages /opt/printstash-viu/venv
 /opt/printstash-viu/venv/bin/pip install --no-index --find-links "$bundle/wheels" mfrc522 RPi.GPIO spidev
 /opt/printstash-viu/venv/bin/python -c 'import mfrc522, RPi.GPIO, spidev'
+# umask 077 protects credentials, but the unprivileged reader needs its runtime.
+chmod -R a+rX /opt/printstash-viu/venv
+runuser -u printstash-rfid -- /opt/printstash-viu/venv/bin/python -c 'import mfrc522, RPi.GPIO, spidev'
 python3 /opt/printstash-viu/kiosk_credentials.py init
 install -d -m 0700 /var/lib/printstash-viu/students
 install -d -m 0750 -o root -g "$app_gid" /var/lib/printstash-viu/rfid
@@ -45,8 +48,9 @@ chown root:"$app_gid" "$map"
 chmod 0640 "$map"
 # Keep secrets in a root-readable Compose env file, not source control.
 envfile=/etc/printstash-viu/backend.env
-printf 'VIU_RFID_READER_SECRET=%s\nVIU_RFID_BROWSER_SECRET=%s\nVIU_RFID_MAP=/viu-rfid/rfid-users.json\n' \
-  "$(cat /etc/printstash-viu/reader.secret)" "$(cat /etc/printstash-viu/browser.secret)" > "$envfile"
+printf 'VIU_RFID_READER_SECRET=%s\nVIU_RFID_BROWSER_SECRET=%s\nVIU_RFID_MAP=/viu-rfid/rfid-users.json\nVIU_AUTOMATION_SECRET=%s\n' \
+  "$(cat /etc/printstash-viu/reader.secret)" "$(cat /etc/printstash-viu/browser.secret)" \
+  "$(cat /etc/printstash-viu/automation.secret)" > "$envfile"
 chmod 0600 "$envfile"
 # Archive must contain this explicitly tagged image; do not pull.
 docker load -i "$image"
@@ -75,20 +79,6 @@ if ! docker cp "$cid:/data/." "$backup/data"; then
 fi
 cp -p "$compose" "$backup/"
 docker compose -f "$compose" -f "$override" up -d --pull never printstash
-install -d -m 0755 -o kiosk -g "$(id -gn kiosk)" /home/kiosk/.config/labwc
-autostart=/home/kiosk/.config/labwc/autostart
-if [[ -f "$autostart" ]]; then cp -p "$autostart" "$backup/autostart"; fi
-cat > "$autostart" <<'SH'
-#!/bin/sh
-(
-  while true; do
-    /usr/bin/python3 /opt/printstash-viu/kiosk_credentials.py browser
-    sleep 2
-  done
-) &
-SH
-chown kiosk:"$(id -gn kiosk)" "$autostart"
-chmod 0755 "$autostart"
 bash "$bundle/kiosk_lockdown.sh"
 systemctl enable --now printstash-rfid.service
 printf 'Installed. Backup: %s\nCompose override: %s\nReboot to start updated kiosk.\n' "$backup" "$override"

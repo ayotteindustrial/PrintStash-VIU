@@ -14,6 +14,7 @@ import os
 import secrets
 import threading
 import time
+from collections import deque
 from datetime import timedelta
 from urllib.parse import urlparse
 
@@ -27,10 +28,12 @@ from app.api.session_cookie import (
     extract_access_token,
     set_session_cookie,
 )
+from app.bootstrap.dependencies import get_hub
 from app.core.config import settings
 from app.core.ratelimit import rate_limit
 from app.core.security import oauth2_scheme, require_user
-from app.db.models import User
+from app.db.models import Printer, PrintJob, User
+from app.db.scopes import live
 from app.db.session import get_session, get_session_factory
 from app.modules.identity import oidc
 from app.modules.identity.auth import (
@@ -46,6 +49,7 @@ from app.modules.identity.auth import (
     rotate_refresh_token,
     verify_access_token,
 )
+from app.modules.printing.printer_hub import PrinterHub
 from app.runtime.maintenance import (
     begin_mutating_operation,
     end_mutating_operation,
@@ -319,6 +323,7 @@ def logout(
         revoke_access_token(token)
     invalidate_user_sessions(session, current_user)
     session.commit()
+    _automation_end("logout", user_id=current_user.id)
     clear_session_cookie(response)
     response.headers["Clear-Site-Data"] = CLEAR_BROWSER_CACHE
     return {"ok": True}
@@ -377,6 +382,146 @@ def delete_api_key(
 _rfid_lock = threading.Lock()
 _rfid_pending: tuple[str, int, float, str] | None = None
 _rfid_log = logging.getLogger(__name__)
+
+# Read-only automation feed. This state is intentionally process-local, like
+# the single-kiosk RFID ticket. An API restart must not restore unlock authority.
+_automation_lock = threading.RLock()
+_automation_epoch = secrets.token_hex(16)
+_automation_sequence = 0
+_automation_events: deque[dict] = deque(maxlen=128)
+_automation_session: tuple[str, int, str, float] | None = None
+
+
+def _automation_event(kind: str, **data) -> None:
+    global _automation_sequence
+    with _automation_lock:
+        _automation_sequence += 1
+        _automation_events.append(
+            {"seq": _automation_sequence, "kind": kind, "at": time.time(), **data}
+        )
+
+
+def _automation_end(
+    reason: str, *, token: str | None = None, user_id: int | None = None
+) -> None:
+    global _automation_session
+    with _automation_lock:
+        active = _automation_session
+        if active is None:
+            return
+        if token != active[0] and user_id != active[1]:
+            return
+        _automation_session = None
+        _automation_event("session_end", reason=reason, user_id=active[1])
+
+
+def _automation_start(token: str, user: User) -> None:
+    global _automation_session
+    with _automation_lock:
+        if _automation_session is not None:
+            _automation_end("replaced", token=_automation_session[0])
+        claims = verify_access_token(token)
+        if claims is None:
+            return
+        _automation_session = (
+            token, int(user.id), user.username, float(claims["exp"])
+        )
+        _automation_event("auth_success", user_id=user.id)
+
+
+def _automation_renew(previous: str | None, token: str, user: User) -> None:
+    global _automation_session
+    with _automation_lock:
+        if _automation_session is None or _automation_session[0] != previous:
+            return
+        claims = verify_access_token(token)
+        if claims is None:
+            return
+        _automation_session = (
+            token, int(user.id), user.username, float(claims["exp"])
+        )
+
+
+@router.get("/rfid/automation", include_in_schema=False)
+def rfid_automation(
+    request: Request,
+    response: Response,
+    session: Session = Depends(get_session),
+    hub: PrinterHub = Depends(get_hub),
+) -> dict:
+    """Dedicated read-only credential; never return browser or reader secrets."""
+    expected = os.environ.get("VIU_AUTOMATION_SECRET", "")
+    supplied = request.headers.get("X-VIU-Automation-Secret", "")
+    if (
+        len(expected) < 32
+        or expected in {
+            os.environ.get("VIU_RFID_READER_SECRET", ""),
+            os.environ.get("VIU_RFID_BROWSER_SECRET", ""),
+        }
+        or not secrets.compare_digest(expected, supplied)
+    ):
+        raise HTTPException(status_code=403, detail="automation_not_authorized")
+    response.headers["Cache-Control"] = "no-store"
+    with _automation_lock:
+        active = _automation_session
+        if active is not None:
+            token, uid, username, expiry = active
+            claims = verify_access_token(token)
+            user = session.get(User, uid)
+            if time.time() >= expiry:
+                _automation_end("timeout", token=token)
+            elif (
+                claims is None
+                or user is None
+                or not user.is_active
+                or user.deleted_at is not None
+                or user.is_superuser
+                or user.auth_version != claims.get("auth_version")
+                or _rfid_mapping().get(claims.get("rfid_card")) != username
+            ):
+                _automation_end("invalid", token=token)
+        active = _automation_session
+        state = {
+            "active": active is not None,
+            "user_id": active[1] if active else None,
+            "expires_at": active[3] if active else None,
+        }
+        events = list(_automation_events)
+        sequence = _automation_sequence
+    printers = []
+    for printer in session.exec(select(Printer).where(live(Printer))):
+        snapshot = hub.snapshots.get(printer.id)
+        latest = session.exec(
+            select(PrintJob)
+            .where(PrintJob.printer_id == printer.id)
+            .order_by(PrintJob.id.desc())
+            .limit(1)
+        ).first()
+        printers.append(
+            {
+                "id": printer.id,
+                "name": printer.name,
+                "status": printer.status.value,
+                "snapshot_present": snapshot is not None,
+                "provider_job_state": (
+                    snapshot.get("print_stats", {}).get("state")
+                    if snapshot is not None else None
+                ),
+                "latest_job": (
+                    {"id": latest.id, "state": latest.state.value}
+                    if latest is not None else None
+                ),
+            }
+        )
+    return {
+        "epoch": _automation_epoch,
+        "sequence": sequence,
+        "session": state,
+        "events": events,
+        "printers": printers,
+        "observed_at": time.time(),
+    }
+
 
 
 class RFIDScan(BaseModel):
@@ -442,6 +587,7 @@ def rfid_scan(
             or user.is_superuser
         ):
             _rfid_log.info("RFID scan rejected")
+            _automation_event("auth_failure", reason="unknown_card")
             raise HTTPException(status_code=401, detail="rfid_unknown_card")
         _rfid_pending = (
             secrets.token_urlsafe(32), int(user.id), time.monotonic() + 15, digest
@@ -504,6 +650,7 @@ def rfid_exchange(
     set_session_cookie(response, token)
     response.headers["Clear-Site-Data"] = CLEAR_BROWSER_CACHE
     response.headers["Cache-Control"] = "no-store"
+    _automation_start(token, user)
     _rfid_log.info("RFID login for user %s", user.id)
     return {"user": UserRead.model_validate(user).model_dump(mode="json")}
 
@@ -528,28 +675,35 @@ def rfid_keepalive(
         if previous and card:
             revoke_access_token(previous)
         raise HTTPException(status_code=401, detail="rfid_session_invalid")
-    if previous:
-        revoke_access_token(previous)
-    token = create_access_token(
-        int(current_user.id),
-        current_user.username,
-        scope="write",
-        expires_delta=timedelta(minutes=3),
-        auth_version=current_user.auth_version,
-        rfid_card=card,
-    )
+    with _automation_lock:
+        if previous:
+            revoke_access_token(previous)
+        token = create_access_token(
+            int(current_user.id),
+            current_user.username,
+            scope="write",
+            expires_delta=timedelta(minutes=3),
+            auth_version=current_user.auth_version,
+            rfid_card=card,
+        )
+        _automation_renew(previous, token, current_user)
     set_session_cookie(response, token)
     response.headers["Cache-Control"] = "no-store"
     return {"ok": True}
 
 
 @router.post("/rfid/logout", include_in_schema=False)
-def rfid_logout(request: Request, response: Response) -> dict:
+def rfid_logout(
+    request: Request, response: Response, reason: str = "logout"
+) -> dict:
     """Clear this kiosk's cookie even when its access token has expired."""
     _rfid_authorize(request, "BROWSER")
     previous = extract_access_token(request)
     if previous:
         revoke_access_token(previous)
+        _automation_end(
+            reason if reason in {"timeout", "invalid"} else "logout", token=previous
+        )
     clear_session_cookie(response)
     response.headers["Clear-Site-Data"] = CLEAR_BROWSER_CACHE
     response.headers["Cache-Control"] = "no-store"

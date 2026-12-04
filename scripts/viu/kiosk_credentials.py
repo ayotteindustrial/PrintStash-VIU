@@ -39,6 +39,7 @@ def init():
     os.chmod(ROOT, 0o755)
     create(ROOT / "reader.secret", pwd.getpwnam("printstash-rfid").pw_gid)
     create(ROOT / "browser.secret", pwd.getpwnam("kiosk").pw_gid)
+    create(ROOT / "automation.secret")
     print("Credentials installed.")
 
 

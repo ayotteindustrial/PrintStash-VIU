@@ -1,0 +1,244 @@
+[
+  {
+    "id": "viu-tab",
+    "type": "tab",
+    "label": "VIU bay controller",
+    "disabled": false,
+    "info": "Logical output templates only. No physical pins assigned."
+  },
+  {
+    "id": "viu-poll",
+    "type": "inject",
+    "z": "viu-tab",
+    "name": "Poll PrintStash (250 ms)",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "0.25",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 0.2,
+    "payload": "",
+    "payloadType": "date",
+    "x": 150,
+    "y": 80,
+    "wires": [
+      [
+        "viu-request"
+      ]
+    ]
+  },
+  {
+    "id": "viu-request",
+    "type": "function",
+    "z": "viu-tab",
+    "name": "Read-only credential",
+    "func": "if (flow.get(\"viuPollBusy\")) return null;\nflow.set(\"viuPollBusy\",true);\nmsg.headers = {\"X-VIU-Automation-Secret\":env.get(\"VIU_AUTOMATION_SECRET\")};\nreturn msg;",
+    "outputs": 1,
+    "noerr": 0,
+    "initialize": "flow.set('viuPollBusy', false);",
+    "finalize": "",
+    "libs": [],
+    "x": 370,
+    "y": 80,
+    "wires": [
+      [
+        "viu-http"
+      ]
+    ]
+  },
+  {
+    "id": "viu-http",
+    "type": "http request",
+    "z": "viu-tab",
+    "name": "RFID / printer state",
+    "method": "GET",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "http://127.0.0.1:3000/api/v1/auth/rfid/automation",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 590,
+    "y": 80,
+    "wires": [
+      [
+        "viu-response"
+      ]
+    ]
+  },
+  {
+    "id": "viu-catch",
+    "type": "catch",
+    "z": "viu-tab",
+    "name": "Feed failure",
+    "scope": [
+      "viu-http"
+    ],
+    "uncaught": false,
+    "x": 600,
+    "y": 140,
+    "wires": [
+      [
+        "viu-response"
+      ]
+    ]
+  },
+  {
+    "id": "viu-response",
+    "type": "function",
+    "z": "viu-tab",
+    "name": "Validate response",
+    "func": "flow.set(\"viuPollBusy\",false);\ndelete msg.headers;\nmsg.topic = \"status\";\nif (msg.statusCode !== 200 || !msg.payload || typeof msg.payload !== \"object\") msg.payload = {connected:false};\nreturn msg;",
+    "outputs": 1,
+    "noerr": 0,
+    "x": 810,
+    "y": 80,
+    "wires": [
+      [
+        "viu-controller"
+      ]
+    ]
+  },
+  {
+    "id": "viu-tick",
+    "type": "inject",
+    "z": "viu-tab",
+    "name": "Watchdog / buzzer tick",
+    "props": [
+      {
+        "p": "topic",
+        "v": "tick",
+        "vt": "str"
+      }
+    ],
+    "repeat": "0.1",
+    "once": true,
+    "onceDelay": 0.1,
+    "x": 150,
+    "y": 220,
+    "wires": [
+      [
+        "viu-controller"
+      ]
+    ]
+  },
+  {
+    "id": "viu-inputs",
+    "type": "link in",
+    "z": "viu-tab",
+    "name": "Door / button / admin reset inputs",
+    "links": [],
+    "x": 170,
+    "y": 280,
+    "wires": [
+      [
+        "viu-controller"
+      ]
+    ]
+  },
+  {
+    "id": "viu-controller",
+    "type": "function",
+    "z": "viu-tab",
+    "name": "Bay rules (logical GPIO)",
+    "func": "// Logical outputs only. Configure physical GPIO nodes separately.\nconst now = Date.now();\nconst BAY_IDS = [1, 3, 4]; // Larry, Curly, Moe; change only after checking printer IDs.\nconst GRANT_MS = 10000;\nconst FEED_MAX_AGE_MS = 5000;\nlet s = context.get(\"controller\") || {\n    bays: Object.fromEntries(BAY_IDS.map(id => [id, {open:null, pressed:false, grant:0, owner:null, warning:false, lock:null, led:null}])),\n    connected:false, received:0, session:null, printers:{},\n    epoch:null, seq:0, alarm:false, buzzer:null, beepUntil:0, beepCount:0\n};\nconst locks=[], leds=[], incidents=[];\nconst log = (kind, bay, userId, reason) => incidents.push({\n    topic:kind, payload:{at:new Date(now).toISOString(), bay, user_id:userId, reason}\n});\nconst fresh = () => s.connected && now - s.received < FEED_MAX_AGE_MS;\nconst authorized = () => fresh() && s.session?.active === true &&\n    Number(s.session.expires_at)*1000 > now;\nconst ready = id => {\n    const p = s.printers[id];\n    return p?.status === \"ready\" && p?.snapshot_present === true;\n};\nconst cancelGrants = reason => {\n    for (const id of BAY_IDS) {\n        const b = s.bays[id];\n        b.grant = 0;\n        if (b.open === true && b.owner !== null && !b.warning) {\n            b.warning = true;\n            log(\"door_open_at_session_end\",id,b.owner,reason);\n        }\n    }\n};\nif (msg.topic === \"status\") {\n    const wasAuthorized = authorized();\n    const oldUser = s.session?.user_id;\n    const p = msg.payload;\n    if (p && p.connected !== false && typeof p.epoch === \"string\" &&\n        Number.isInteger(p.sequence) && Array.isArray(p.events) &&\n        Array.isArray(p.printers) && p.session) {\n        const sameStream = s.connected && s.epoch === p.epoch;\n        if (!sameStream) {\n            cancelGrants(\"feed_restart\");\n            s.seq = p.sequence; // Never replay old unlock or buzzer events.\n        } else {\n            if (p.events.length && p.events[0].seq > s.seq + 1) cancelGrants(\"event_gap\");\n            for (const e of p.events.filter(e => e.seq > s.seq)) {\n                if (e.kind === \"session_end\") cancelGrants(e.reason);\n                if (e.kind === \"auth_success\" || e.kind === \"auth_failure\") {\n                    s.beepCount = e.kind === \"auth_success\" ? 1 : 3;\n                    s.beepUntil = now + s.beepCount * 240;\n                }\n            }\n            s.seq = p.sequence;\n        }\n        s.epoch = p.epoch;\n        s.connected = true;\n        s.received = now;\n        s.session = p.session;\n        s.printers = Object.fromEntries(p.printers.map(printer => [printer.id,printer]));\n        if ((wasAuthorized && !authorized()) || (oldUser != null && oldUser !== p.session.user_id))\n            cancelGrants(\"session_changed\");\n    } else {\n        s.connected = false;\n        s.session = null;\n        cancelGrants(\"feed_unavailable\");\n    }\n}\nif (!authorized()) cancelGrants(\"session_inactive\");\nconst id = Number(msg.bay);\nconst b = s.bays[id];\nif (BAY_IDS.includes(id) && b && typeof msg.payload === \"boolean\") {\n    if (msg.topic === \"door\") {\n        const prior = b.open;\n        b.open = msg.payload;\n        if (b.open && prior !== true) {\n            if (!authorized() || !b.grant || now >= b.grant) {\n                s.alarm = true;\n                log(\"unauthorized_open\",id,s.session?.user_id ?? null,\"no_valid_unlock\");\n            } else {\n                b.owner = s.session.user_id;\n                log(\"authorized_open\",id,b.owner,\"button\");\n            }\n        } else if (!b.open && prior === true) {\n            log(\"door_closed\",id,b.owner,null);\n            b.grant = 0;\n            b.owner = null;\n            b.warning = false;\n        }\n    }\n    if (msg.topic === \"button\") {\n        if (msg.payload && !b.pressed && authorized() && ready(id) &&\n            b.open === false && !s.alarm) {\n            b.grant = now + GRANT_MS;\n            b.owner = s.session.user_id;\n            log(\"unlock_requested\",id,b.owner,null);\n        }\n        b.pressed = msg.payload;\n    }\n}\nif (msg.topic === \"alarm_reset\" && BAY_IDS.every(id => s.bays[id].open === false)) {\n    s.alarm = false;\n    log(\"alarm_reset\",null,null,null);\n}\nfor (const id of BAY_IDS) {\n    const b = s.bays[id];\n    if (!authorized() || !ready(id) || s.alarm || (b.open !== true && now >= b.grant)) b.grant = 0;\n    const unlock = authorized() && ready(id) && !s.alarm && b.grant > 0 &&\n        (now < b.grant || b.open === true);\n    const available = authorized() && ready(id) && !s.alarm && b.open === false;\n    if (b.lock !== unlock) { b.lock = unlock; locks.push({topic:\"lock\",bay:id,payload:unlock}); }\n    if (b.led !== available) { b.led = available; leds.push({topic:\"led\",bay:id,payload:available}); }\n}\nconst warning = BAY_IDS.some(id => s.bays[id].warning && s.bays[id].open === true);\nlet sound = false;\nif (s.alarm || warning) sound = Math.floor(now / 500) % 2 === 0;\nelse if (now < s.beepUntil) {\n    const elapsed = now - (s.beepUntil - s.beepCount * 240);\n    sound = elapsed % 240 < 120;\n}\nconst buzzer = s.buzzer === sound ? null : {topic:\"buzzer\",payload:sound};\ns.buzzer = sound;\ncontext.set(\"controller\",s);\nreturn [locks.length ? locks : null,leds.length ? leds : null,buzzer,incidents.length ? incidents : null];",
+    "outputs": 4,
+    "noerr": 0,
+    "initialize": "context.set('controller', null);",
+    "finalize": "",
+    "libs": [],
+    "outputLabels": [
+      "unlock requests",
+      "button LEDs",
+      "buzzer",
+      "incident log"
+    ],
+    "x": 490,
+    "y": 240,
+    "wires": [
+      [
+        "viu-lock",
+        "viu-lock-debug"
+      ],
+      [
+        "viu-led"
+      ],
+      [
+        "viu-buzzer"
+      ],
+      [
+        "viu-log"
+      ]
+    ]
+  },
+  {
+    "id": "viu-lock",
+    "type": "link out",
+    "z": "viu-tab",
+    "name": "Lock logical outputs",
+    "mode": "link",
+    "links": [],
+    "x": 780,
+    "y": 200,
+    "wires": []
+  },
+  {
+    "id": "viu-lock-debug",
+    "type": "debug",
+    "z": "viu-tab",
+    "name": "Lock transitions (simulation)",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "true",
+    "targetType": "full",
+    "x": 880,
+    "y": 160,
+    "wires": []
+  },
+  {
+    "id": "viu-led",
+    "type": "link out",
+    "z": "viu-tab",
+    "name": "LED logical outputs",
+    "mode": "link",
+    "links": [],
+    "x": 780,
+    "y": 240,
+    "wires": []
+  },
+  {
+    "id": "viu-buzzer",
+    "type": "link out",
+    "z": "viu-tab",
+    "name": "Buzzer logical output",
+    "mode": "link",
+    "links": [],
+    "x": 780,
+    "y": 280,
+    "wires": []
+  },
+  {
+    "id": "viu-log",
+    "type": "debug",
+    "z": "viu-tab",
+    "name": "Incident events",
+    "active": true,
+    "tosidebar": true,
+    "console": true,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 800,
+    "y": 320,
+    "wires": []
+  }
+]
