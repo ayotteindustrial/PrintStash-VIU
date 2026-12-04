@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
-      SOURCE_SHA: 27a779b0713de3edee21b56eddae376913470f37
+      SOURCE_SHA: e20ff2a49f1e8a735f47630a45d91dd4fcb918c0
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
     steps:
       - uses: actions/checkout@v6
@@ -48,7 +48,7 @@ jobs:
       - name: Stage deployment files and ARM64 Debian Trixie wheels
         run: |
           mkdir -p bundle/wheels
-          cp scripts/viu/* bundle/
+          cp scripts/viu/{install_offline.sh,kiosk_lockdown.sh,kiosk_credentials.py,rfid_reader.py,register_rfid.py,provision_students.py,printstash-rfid.service} bundle/
           docker run --rm --platform linux/arm64 \
             -v "$PWD/bundle/wheels:/wheels" debian:trixie-slim bash -euxc '
               apt-get update
@@ -63,10 +63,10 @@ jobs:
           printf '%s\n' "$SOURCE_SHA" > bundle/SOURCE_COMMIT
           printf '%s\n' 'For a Raspberry Pi running 64-bit Raspberry Pi OS Trixie.' \
             'Verify: sha256sum -c SHA256SUMS' \
-            'Extract image: gzip -dk printstash-arm64.tar.gz' \
             'Install from an administrator terminal, with no active print jobs:' \
-            'sudo bash install_offline.sh /absolute/path/to/docker-compose.yml printstash-arm64.tar' \
-            'Existing Docker and Compose, Chromium, Python 3 with venv, SPI and GPIO must be configured.' \
+            'sudo bash install_offline.sh /absolute/path/to/docker-compose.yml printstash-arm64.tar.gz' \
+            'Existing Docker and Compose, Chromium, Labwc, LightDM, Python 3 with venv, SPI and GPIO must be configured.' \
+            'Node-RED is installed separately from its ARM64 offline runtime artifact.' \
             'Hardware, local account setup and installation must be validated on the Pi.' > bundle/README.txt
       - name: Export offline image and checksums
         run: |
