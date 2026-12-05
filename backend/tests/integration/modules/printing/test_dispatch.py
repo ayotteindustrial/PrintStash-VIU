@@ -92,3 +92,35 @@ class TestSlicedDispatch:
         )
         assert response.status_code == 400, response.text
         assert response.json()["detail"] == "plate_not_supported"
+
+
+def test_viu_interlock_blocks_manual_starts_and_queue(
+    client, auth_headers, stored, make_printer, db_session, monkeypatch, tmp_path
+):
+    from app.db.models import PrinterStatus, PrintJobState
+    from app.modules.printing import printer_jobs
+
+    monkeypatch.setenv("VIU_INTERLOCK_ENABLED", "1")
+    monkeypatch.setenv("VIU_INTERLOCK_DB", str(tmp_path / "interlock.sqlite3"))
+    printer = make_printer(status=PrinterStatus.READY)
+    artifact = stored("part.gcode", b"G28\n")
+    for suffix, body in (
+        ("send", {"file_id": artifact.id, "start_print": True}),
+        ("start", {"remote_filename": "part.gcode", "file_id": artifact.id}),
+    ):
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/{suffix}",
+            headers=auth_headers,
+            json=body,
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "viu_door_controller_unavailable"
+    response = client.post(
+        "/api/v1/fleet/queue",
+        headers=auth_headers,
+        json={"file_id": artifact.id, "strategy": "manual", "printer_id": printer.id},
+    )
+    assert response.status_code in (200, 201), response.text
+    assert printer_jobs._claim_next_sync() is None
+    db_session.expire_all()
+    assert all(job.state == PrintJobState.QUEUED for job in db_session.exec(select(PrintJob)).all())

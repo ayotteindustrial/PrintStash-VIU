@@ -1050,7 +1050,7 @@ async def start_printer_file(
     session.refresh(job)
 
     try:
-        viu_interlock.consume(printer_id)
+        await viu_interlock.consume_before_start(printer_id, provider)
         if (
             native_project
             and isinstance(provider, ProjectPrintClient)

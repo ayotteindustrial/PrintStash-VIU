@@ -90,15 +90,15 @@ def report(printer_id: int, *, epoch: str, seq: int, door_open: bool,
     """
     if not enabled():
         raise InterlockBlocked(UNAVAILABLE)
-    now = time.monotonic()
     with _db() as db:
+        now = time.monotonic()
         old = _row(db, printer_id)
         same = old is not None and old["epoch"] == epoch
         if same and seq <= old["seq"]:
             raise InterlockBlocked("viu_controller_sequence_invalid")
         if not same and seq != 0:
             raise InterlockBlocked("viu_controller_baseline_required")
-        fresh = same and _fresh(old, now)
+        fresh = same and _fresh(old, now) and seq == old['seq'] + 1
         cleared = False
         cycle = None
         if fresh and ready:
@@ -171,3 +171,30 @@ def normalized_progress(snapshot: dict | None) -> float | None:
     except (TypeError, ValueError):
         return None
     return min(1.0, max(0.0, value)) if math.isfinite(value) else None
+
+
+async def consume_before_start(printer_id: int, provider) -> None:
+    """Check the actual printer immediately before consuming door clearance."""
+    if not enabled():
+        return
+    require_clearance(printer_id)
+    try:
+        reply = await provider.query_status()
+        snapshot = reply.get("result", {}).get("status", {})
+        state = str(snapshot.get("print_stats", {}).get("state") or "").lower()
+        webhook = str(snapshot.get("webhooks", {}).get("state") or "").lower()
+        ready = state in {"standby", "ready", "idle", "complete", "cancelled"}
+        if not state:
+            ready = webhook == "ready"
+        if webhook and webhook != "ready":
+            ready = False
+    except Exception as exc:
+        try:
+            invalidate(printer_id)
+        except (OSError, sqlite3.Error):
+            pass
+        raise InterlockBlocked(UNAVAILABLE) from exc
+    if not ready:
+        invalidate(printer_id)
+        raise InterlockBlocked("printer_not_ready")
+    consume(printer_id)

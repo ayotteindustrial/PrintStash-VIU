@@ -41,6 +41,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.modules.media.sliced_gcode import selected_plate
+from app.modules.printing import viu_interlock
 from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_provider import capabilities_for_provider
@@ -220,9 +221,6 @@ def _active_maintenance(session: Session, printer_id: int) -> bool:
         ).first()
         is not None
     )
-
-
-from app.modules.printing import viu_interlock
 
 
 def _eligible(

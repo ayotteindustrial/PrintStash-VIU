@@ -50,7 +50,7 @@ from app.modules.identity.auth import (
     verify_access_token,
 )
 from app.modules.printing import viu_interlock
-from app.modules.printing.printer_hub import PrinterHub
+from app.modules.printing.printer_hub import PrinterHub, _derive_printer_status
 from app.runtime.maintenance import (
     begin_mutating_operation,
     end_mutating_operation,
@@ -541,6 +541,7 @@ def report_interlock(
     body: InterlockReport,
     request: Request,
     session: Session = Depends(get_session),
+    hub: PrinterHub = Depends(get_hub),
 ) -> dict:
     expected = os.environ.get("VIU_INTERLOCK_SECRET", "")
     supplied = request.headers.get("X-VIU-Interlock-Secret", "")
@@ -566,7 +567,11 @@ def report_interlock(
             seq=body.sequence,
             door_open=body.door_open,
             access_id=body.access_id,
-            ready=printer.status.value == "ready",
+            ready=(
+                printer.status.value == "ready"
+                and _derive_printer_status(hub.snapshots.get(printer_id, {}))[1].value
+                == "ready"
+            ),
         )
     except viu_interlock.InterlockBlocked as exc:
         raise HTTPException(status_code=409, detail=exc.code) from exc

@@ -225,7 +225,9 @@ async def transfer_artifact(
                     await provider.upload(local, remote_filename)
                     if start_print:
                         if interlock_printer_id is not None:
-                            viu_interlock.consume(interlock_printer_id)
+                            await viu_interlock.consume_before_start(
+                                interlock_printer_id, provider
+                            )
                         if (
                             project
                             and plate_index is not None

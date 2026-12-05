@@ -92,3 +92,25 @@ def test_progress():
     assert interlock.normalized_progress(None) is None
     assert interlock.normalized_progress({"virtual_sdcard": {"progress": 0.45}}) == 0.45
     assert interlock.normalized_progress({"virtual_sdcard": {"progress": float("nan")}}) is None
+
+
+def test_lost_sequence_requires_new_cycle(enabled):
+    clear()
+    send(4, False, "cycle-one")
+    assert not interlock.status(1)["print_enabled"]
+    send(5, True, "cycle-two")
+    assert send(6, False, "cycle-two")
+
+
+def test_live_status_required_before_start(enabled):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    clear()
+    provider = AsyncMock()
+    provider.query_status.return_value = {
+        "result": {"status": {"print_stats": {"state": "printing"}}}
+    }
+    with pytest.raises(interlock.InterlockBlocked, match="printer_not_ready"):
+        asyncio.run(interlock.consume_before_start(1, provider))
+    assert not interlock.status(1)["print_enabled"]
