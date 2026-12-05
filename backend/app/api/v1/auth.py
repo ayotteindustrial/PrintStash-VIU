@@ -49,7 +49,8 @@ from app.modules.identity.auth import (
     rotate_refresh_token,
     verify_access_token,
 )
-from app.modules.printing.printer_hub import PrinterHub
+from app.modules.printing import viu_interlock
+from app.modules.printing.printer_hub import PrinterHub, _derive_printer_status
 from app.runtime.maintenance import (
     begin_mutating_operation,
     end_mutating_operation,
@@ -503,6 +504,8 @@ def rfid_automation(
                 "name": printer.name,
                 "status": printer.status.value,
                 "snapshot_present": snapshot is not None,
+                "print_progress": viu_interlock.normalized_progress(snapshot),
+                "interlock": viu_interlock.status(int(printer.id)),
                 "provider_job_state": (
                     snapshot.get("print_stats", {}).get("state")
                     if snapshot is not None else None
@@ -522,6 +525,61 @@ def rfid_automation(
         "observed_at": time.time(),
     }
 
+
+
+class InterlockReport(BaseModel):
+    server_epoch: str = Field(min_length=32, max_length=64)
+    controller_epoch: str = Field(min_length=16, max_length=128)
+    sequence: int = Field(ge=0, le=2**53 - 1)
+    door_open: bool
+    access_id: str | None = Field(default=None, min_length=16, max_length=128)
+
+
+@router.post("/rfid/automation/interlock/{printer_id}", include_in_schema=False)
+def report_interlock(
+    printer_id: int,
+    body: InterlockReport,
+    request: Request,
+    session: Session = Depends(get_session),
+    hub: PrinterHub = Depends(get_hub),
+) -> dict:
+    expected = os.environ.get("VIU_INTERLOCK_SECRET", "")
+    supplied = request.headers.get("X-VIU-Interlock-Secret", "")
+    if (
+        len(expected) < 32
+        or expected in {
+            os.environ.get("VIU_AUTOMATION_SECRET", ""),
+            os.environ.get("VIU_RFID_READER_SECRET", ""),
+            os.environ.get("VIU_RFID_BROWSER_SECRET", ""),
+        }
+        or not secrets.compare_digest(expected, supplied)
+    ):
+        raise HTTPException(status_code=403, detail="interlock_not_authorized")
+    if body.server_epoch != _automation_epoch:
+        raise HTTPException(status_code=409, detail="viu_controller_epoch_invalid")
+    printer = session.get(Printer, printer_id)
+    if printer is None or printer.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="printer_not_found")
+    try:
+        released = viu_interlock.report(
+            printer_id,
+            epoch=body.controller_epoch,
+            seq=body.sequence,
+            door_open=body.door_open,
+            access_id=body.access_id,
+            ready=(
+                printer.status.value == "ready"
+                and _derive_printer_status(hub.snapshots.get(printer_id, {}))[1].value
+                == "ready"
+            ),
+        )
+    except viu_interlock.InterlockBlocked as exc:
+        raise HTTPException(status_code=409, detail=exc.code) from exc
+    if released:
+        from app.modules.printing.jobs import wake_dispatch
+
+        wake_dispatch()
+    return viu_interlock.status(printer_id)
 
 
 class RFIDScan(BaseModel):

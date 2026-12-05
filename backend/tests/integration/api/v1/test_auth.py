@@ -749,3 +749,48 @@ class TestRfid:
         result = client.get(url, headers=headers).json()
         assert result["session"]["active"] is False
         assert result["events"][-1]["reason"] == "timeout"
+
+
+def test_viu_interlock_controller_auth_and_cycle(client, cards, monkeypatch, tmp_path, make_printer):
+    from app.db.models import PrinterStatus
+    from app.modules.printing import viu_interlock
+    from app.modules.printing import jobs as printing_jobs
+
+    monkeypatch.setenv("VIU_INTERLOCK_ENABLED", "1")
+    monkeypatch.setenv("VIU_INTERLOCK_DB", str(tmp_path / "interlock.sqlite3"))
+    monkeypatch.setenv("VIU_INTERLOCK_SECRET", "i" * 48)
+    monkeypatch.setattr(printing_jobs, "wake_dispatch", lambda: None)
+    printer = make_printer(status=PrinterStatus.READY)
+    monkeypatch.setitem(
+        client.app.state.printer_hub.snapshots,
+        printer.id,
+        {"print_stats": {"state": "ready"}, "virtual_sdcard": {"progress": 0.5}},
+    )
+    url = BASE + f"/rfid/automation/interlock/{printer.id}"
+    headers = {"X-VIU-Interlock-Secret": "i" * 48}
+    body = {
+        "server_epoch": auth._automation_epoch,
+        "controller_epoch": "controller-test-epoch",
+        "sequence": 0,
+        "door_open": False,
+        "access_id": None,
+    }
+    assert client.post(url, json=body).status_code == 403
+    assert client.post(url, json=body, headers={"X-VIU-Interlock-Secret": "a" * 48}).status_code == 403
+    result = client.post(url, json=body, headers=headers)
+    assert result.status_code == 200, result.text
+    assert result.json()["print_enabled"] is False
+    body.update(sequence=1, door_open=True, access_id="authorized-cycle-one")
+    assert client.post(url, json=body, headers=headers).status_code == 200
+    body.update(sequence=2, door_open=False)
+    result = client.post(url, json=body, headers=headers)
+    assert result.status_code == 200, result.text
+    assert result.json()["print_enabled"] is True
+    viu_interlock.consume(printer.id)
+    body.update(sequence=3)
+    assert client.post(url, json=body, headers=headers).json()["print_enabled"] is False
+    feed = client.get(BASE + "/rfid/automation", headers={"X-VIU-Automation-Secret": "a" * 48})
+    assert feed.status_code == 200, feed.text
+    state = next(p for p in feed.json()["printers"] if p["id"] == printer.id)
+    assert state["print_progress"] == 0.5
+    assert state["interlock"]["print_enabled"] is False

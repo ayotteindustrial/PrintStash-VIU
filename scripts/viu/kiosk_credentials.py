@@ -40,6 +40,7 @@ def init():
     create(ROOT / "reader.secret", pwd.getpwnam("printstash-rfid").pw_gid)
     create(ROOT / "browser.secret", pwd.getpwnam("kiosk").pw_gid)
     create(ROOT / "automation.secret")
+    create(ROOT / "interlock.secret")
     print("Credentials installed.")
 
 

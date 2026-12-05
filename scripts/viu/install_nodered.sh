@@ -8,6 +8,7 @@ bundle="$(cd "$(dirname "$0")" && pwd)"
 cd "$bundle"
 sha256sum -c SHA256SUMS
 test -f /etc/printstash-viu/automation.secret
+test -f /etc/printstash-viu/interlock.secret
 getent group gpio >/dev/null
 if ! id viu-nodered >/dev/null 2>&1; then
   useradd --system --user-group --no-create-home --shell /usr/sbin/nologin viu-nodered
@@ -35,8 +36,9 @@ if [[ ! -e "$envfile" ]]; then
   [[ "$hash" =~ ^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$ ]]
   printf 'VIU_NODERED_PASSWORD_HASH=%s\n' "$hash" > "$envfile"
 fi
-sed -i '/^VIU_AUTOMATION_SECRET=/d' "$envfile"
+sed -i '/^VIU_AUTOMATION_SECRET=/d; /^VIU_INTERLOCK_SECRET=/d' "$envfile"
 printf 'VIU_AUTOMATION_SECRET=%s\n' "$(cat /etc/printstash-viu/automation.secret)" >> "$envfile"
+printf 'VIU_INTERLOCK_SECRET=%s\n' "$(cat /etc/printstash-viu/interlock.secret)" >> "$envfile"
 chmod 0600 "$envfile"
 install -m 0644 viu-nodered.service /etc/systemd/system/viu-nodered.service
 systemctl daemon-reload
