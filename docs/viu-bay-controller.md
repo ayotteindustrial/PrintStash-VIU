@@ -1,0 +1,114 @@
+# VIU three-bay controller specification
+
+Design specification only; these behaviors supersede the current starter flows when implemented. Apply each indexed variable independently to Larry (printer ID 1), Curly (3), and Moe (4). GPIO numbers are BCM, provisional pending wiring and RFID pin verification.
+
+## Inputs
+
+| Variable | Type | Source / BCM |
+|---|---|---|
+| rfid_success | Event | PrintStash |
+| rfid_failure | Event | PrintStash |
+| authenticated | Boolean | PrintStash |
+| session_timeout | Event | PrintStash |
+| user_id | Integer / nullable | PrintStash |
+| printer_status[3] | Enum | PrintStash |
+| print_progress[3] | Float 0–1 | PrintStash |
+| button_pressed[3] | Boolean | 5, 6, 13 |
+| door_open[3] | Boolean | 23, 24, 4 |
+
+Printer statuses: ready, printing, paused, error, offline, unknown.
+
+## Outputs
+
+| Variable | Type | Destination / BCM |
+|---|---|---|
+| button_led[3] | Boolean | 17, 27, 22 |
+| door_unlock[3] | Boolean | 16, 20, 21 |
+| led_strip[3] | RGB array | TBD |
+| buzzer | Boolean | 26 |
+| print_enabled[3] | Boolean | PrintStash |
+| security_trigger | Event | Python script (TBD) |
+
+## Internal variables
+
+| Variable | Type | Default |
+|---|---|---|
+| led_count[3] | Integer | Configurable |
+| led_filled[3] | Integer | 0 |
+| unlock_duration | Integer | 10 seconds |
+| door_warning_delay | Integer | 60 seconds |
+| beep_interval | Float | 0.5 seconds |
+| door_open_time[3] | Timestamp / nullable | Null |
+| authorized_access[3] | Boolean | False |
+| bed_clear[3] | Boolean | False |
+| warning_acknowledged[3] | Boolean | False |
+| timeout_warning[3] | Boolean | False |
+
+## Pseudocode
+
+### Authentication
+
+```text
+RFID success → authenticate user
+RFID success → beep once
+RFID failure → beep three times
+Session ends → extinguish button LEDs
+Session ends → lock doors
+```
+
+### Door access and printing
+
+```text
+Authenticated AND printer ready AND NOT bed_clear → blink button LED
+Authenticated AND printer ready AND bed_clear → solid button LED
+Button pressed AND authenticated AND printer ready AND door closed → unlock for 10 seconds
+Door opens during authorized unlock → authorized_access = TRUE
+Door opens → bed_clear = FALSE
+Door closes following authorized access → bed_clear = TRUE
+Door closes → lock door
+Print starts → bed_clear = FALSE
+Print completed or cancelled → bed_clear = FALSE
+Print enabled = printer ready AND bed_clear AND door closed
+```
+
+### Security
+
+```text
+Unauthorized door opens → execute security.py once per opening
+```
+
+Pass printer ID, timestamp and current user ID if available. Script implementation TBD.
+
+### WS2812 lighting
+
+```text
+Error → blink RED
+Paused → solid YELLOW
+Door open OR awaiting bed clearance → blink WHITE
+Ready AND bed_clear → solid GREEN
+Printing → floor(led_count × print_progress) pixels BLUE
+Offline OR unknown → strip OFF
+```
+
+### Audible warnings
+
+```text
+Door opens → start timer
+Door open > 60 seconds AND NOT acknowledged → repeat beep
+Corresponding button pressed → acknowledge warning
+Session times out AND door open → repeat beep
+Door closes → reset timer and warnings
+Timeout warning → override acknowledgement
+```
+
+## Backend integration to design
+
+- Extend the existing authenticated read-only automation feed with normalized, nullable live print progress.
+- Add a separate restricted controller-write interface to report door and access-cycle/interlock state per printer. Keep RFID/browser credentials separate. Include controller heartbeat and sequence/epoch checks; deny new starts for unknown, stale or disconnected controller state.
+- Enforce interlock at every backend path that can start a print, including direct send-and-start, existing printer files, and queued dispatch. Atomically reserve/consume the clearance on start; no double dispatch. Reset after completion, cancellation, or invalid controller state. Decide treatment of existing queued requests and retries explicitly.
+- Expose the interlock state to the UI so students can understand why dispatch is blocked. No raw GPIO configuration in PrintStash.
+- Test direct and queued dispatch, controller restart, stale state, unauthorized access, timeout, and concurrency.
+- Confirm actual RFID pin assignments before wiring. GPIO 4 replaces previously proposed GPIO 25 to avoid the standard RC522 reset pin. WS2812 physical data pins and driver remain TBD.
+- Door open/close is a procedural confirmation, not proof that the bed is physically clear. A fixed ten-second maximum energization must be observed even if the door is open; confirm the actual latch duty rating. This is not a safety-rated interlock and cannot prevent starts performed directly through Moonraker or the printer's own controls. Security script and lighting precedence in overlapping states remain to be finalized.
+
+No implementation changes in this specification commit.
