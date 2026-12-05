@@ -222,6 +222,9 @@ def _active_maintenance(session: Session, printer_id: int) -> bool:
     )
 
 
+from app.modules.printing import viu_interlock
+
+
 def _eligible(
     session: Session,
     printer: Printer,
@@ -237,6 +240,7 @@ def _eligible(
         printer.deleted_at is None
         and not printer.drain_mode
         and printer.status == PrinterStatus.READY
+        and viu_interlock.status(int(printer.id or 0))["print_enabled"]
         and caps.can_upload
         and caps.can_start
         and (snapshot is None or printer.id not in snapshot.dispatching_printer_ids)

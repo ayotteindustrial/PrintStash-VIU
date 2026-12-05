@@ -32,7 +32,7 @@ from app.db.models import (
 )
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import selected_plate
-from app.modules.printing import materials, production_costing
+from app.modules.printing import materials, production_costing, viu_interlock
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -101,6 +101,10 @@ async def send_to_printer(
     plate_index = await asyncio.to_thread(selected_plate, f, payload.plate_index)
     await require_ready_before_send(provider)
     if payload.start_print:
+        try:
+            viu_interlock.require_clearance(printer_id)
+        except viu_interlock.InterlockBlocked as exc:
+            raise OperationError(exc.code, kind=ErrorKind.CONFLICT) from exc
         try:
             compatibility = materials.compatibility_for_printer(
                 session, int(f.id), printer_id
@@ -176,7 +180,16 @@ async def send_to_printer(
             start_print=payload.start_print,
             subtask_id=job.provider_job_id,
             plate_index=plate_index,
+            interlock_printer_id=printer_id,
         )
+    except viu_interlock.InterlockBlocked as exc:
+        job.state = PrintJobState.FAILED
+        job.error = exc.code
+        job.finished_at = utcnow()
+        job.production_cost = None
+        session.add(job)
+        session.commit()
+        raise OperationError(exc.code, kind=ErrorKind.CONFLICT) from exc
     except ProviderError as exc:
         job.state = PrintJobState.FAILED
         job.error = _provider_action_code(exc)

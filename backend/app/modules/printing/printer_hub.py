@@ -756,6 +756,10 @@ class PrinterHub:
             if p is None:
                 return
             prev_status = p.status
+            if status != PrinterStatus.READY:
+                from app.modules.printing import viu_interlock
+
+                viu_interlock.invalidate(printer_id)
             p.status = status
             p.last_seen_at = utcnow()
             p.last_error = error

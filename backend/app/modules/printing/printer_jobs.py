@@ -33,7 +33,7 @@ from app.db.session import get_session_factory
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import is_container, plate_toolpath
 from app.modules.media.three_mf_preview import EmbeddedGcodeError
-from app.modules.printing import fleet, production_costing
+from app.modules.printing import fleet, production_costing, viu_interlock
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -184,6 +184,7 @@ async def transfer_artifact(
     mark_outcome_unknown: bool = False,
     subtask_id: str | None = None,
     plate_index: int | None = None,
+    interlock_printer_id: int | None = None,
 ) -> TransferReceipt:
     """Single storage-to-provider transfer seam for immediate and queued sends."""
     try:
@@ -223,6 +224,8 @@ async def transfer_artifact(
                 try:
                     await provider.upload(local, remote_filename)
                     if start_print:
+                        if interlock_printer_id is not None:
+                            viu_interlock.consume(interlock_printer_id)
                         if (
                             project
                             and plate_index is not None
@@ -234,6 +237,8 @@ async def transfer_artifact(
                         else:
                             await provider.start(remote_filename)
                     return receipt
+                except viu_interlock.InterlockBlocked:
+                    raise
                 except Exception as exc:
                     # Upload and start are non-transactional remote operations. A
                     # transport error can arrive after the printer accepted either
@@ -472,6 +477,8 @@ async def dispatch_next(provider_builder: ProviderBuilder) -> int | None:
     try:
         await _dispatch_claimed(job_id, provider_builder)
         record_fleet_dispatch("started")
+    except viu_interlock.InterlockBlocked as exc:
+        await asyncio.to_thread(_requeue_interlock_blocked, job_id, exc.code)
     except Exception as exc:  # noqa: BLE001 - terminal state must always persist
         code = (
             exc.code
@@ -522,6 +529,22 @@ def _load_dispatch_context(job_id: int) -> DispatchContext:
             plate_index=job.plate_index,
             subtask_id=job.provider_job_id,
         )
+
+
+def _requeue_interlock_blocked(job_id: int, code: str) -> None:
+    with get_session_factory().scoped_session() as session:
+        session.exec(
+            update(PrintJob)
+            .where(PrintJob.id == job_id, PrintJob.state == PrintJobState.UPLOADING)
+            .values(
+                state=PrintJobState.QUEUED,
+                dispatch_claimed_at=None,
+                blocked_reason=code,
+                production_cost=None,
+                updated_at=utcnow(),
+            )
+        )
+        session.commit()
 
 
 def _mark_dispatch_failed(job_id: int, code: str) -> None:
@@ -592,6 +615,7 @@ async def _dispatch_claimed(job_id: int, provider_builder: ProviderBuilder) -> N
         if state not in {"standby", "ready", "idle", "complete", "cancelled"}:
             raise ProviderError("printer_not_ready", code="printer_not_ready")
 
+    viu_interlock.require_clearance(int(printer.id))
     receipt = await transfer_artifact(
         get_backend(),
         provider,
@@ -601,6 +625,7 @@ async def _dispatch_claimed(job_id: int, provider_builder: ProviderBuilder) -> N
         mark_outcome_unknown=True,
         plate_index=context.plate_index,
         subtask_id=context.subtask_id,
+        interlock_printer_id=int(printer.id),
     )
 
     await asyncio.to_thread(_mark_dispatch_started, job_id, context, receipt)

@@ -112,3 +112,12 @@ Timeout warning → override acknowledgement
 - Door open/close is a procedural confirmation, not proof that the bed is physically clear. A fixed ten-second maximum energization must be observed even if the door is open; confirm the actual latch duty rating. This is not a safety-rated interlock and cannot prevent starts performed directly through Moonraker or the printer's own controls. Security script and lighting precedence in overlapping states remain to be finalized.
 
 No implementation changes in this specification commit.
+
+
+## Backend protocol (implemented on feature branch)
+
+When enabled by `VIU_INTERLOCK_ENABLED=1`, the three-bay deployment uses a separate shared SQLite database at `/data/viu-interlock.sqlite3`. API startup clears old authority. A five-second heartbeat lease is required; losing the lease, changing controller epoch, observing a non-ready printer, or opening the door invalidates clearance.
+
+POST /api/v1/auth/rfid/automation/interlock/{printer_id} with header X-VIU-Interlock-Secret (separate from the read-only token). Body fields: server_epoch (from read feed), controller_epoch (random per Node-RED startup/feed restart), sequence (per printer, starts at 0, strictly increases), door_open (boolean), access_id (unique random identifier of an authorized opening, null otherwise). Send initial closed baseline, then authorized open with a new access ID, then closed with same ID; heartbeat closed/open state at least once per second. Send every edge, not only a sampled heartbeat. After reconnect/reset use a new controller epoch and sequence zero. Door state unknown must not be reported as closed. Backend accepts the access ID as a trusted attestation from Node-RED, not independent RFID verification. The read feed adds print_progress (nullable 0–1) and interlock state; the authenticated printer status response adds interlock when enabled.
+
+A clearance is printer-wide and single-use. The first eligible manual or queued start consumes it atomically immediately before the provider start. A provider failure does not restore it. Queued jobs remain queued while clearance is missing; if lost during upload they are requeued. Upload-only does not consume clearance. UI rendering, Node-RED event/heartbeat wiring, and hardware testing remain to be implemented; do not deploy the backend alone (starts will be blocked). Direct printer controls remain outside this application-level interlock.
