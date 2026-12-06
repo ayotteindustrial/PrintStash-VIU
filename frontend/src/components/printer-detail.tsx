@@ -86,6 +86,7 @@ import {
 import { PrinterConsole } from "./printer-console";
 import { MachineIdentity, MachineMaterials, MachinePortrait } from "@/components/printer-machine";
 import { PrinterStatusBadge } from "@/components/printer-status-badge";
+import { PrinterInterlockIndicator } from "@/components/printer-interlock-indicator";
 import { Switch } from "@/components/ui/switch";
 import {
   PREHEAT_PRESETS,
@@ -916,6 +917,7 @@ function PrinterDetailView({
                 description={
                   <span className="inline-flex flex-wrap items-center gap-2">
                     <PrinterStatusBadge status={printer.status} />
+                    <PrinterInterlockIndicator printerId={printer.id} />
                     {providerLabel(printer)} · {connectionLabel}
                     {printer.capabilities.support_level === "beta" && (
                       <span className="inline-flex rounded-full bg-foreground/10 px-2 py-0.5 text-2xs font-medium text-foreground/80">

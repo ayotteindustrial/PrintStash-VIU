@@ -407,9 +407,20 @@ export interface PrinterSnapshot {
   [key: string]: ProviderJsonValue;
 }
 
+export interface PrinterInterlock {
+  enabled: boolean;
+  controller_online?: boolean;
+  door_open?: boolean | null;
+  print_enabled: boolean;
+  start_pending?: boolean;
+  unlock_allowed?: boolean;
+  reason?: string | null;
+}
+
 export interface PrinterStatusResponse {
   printer: PrinterRead;
   snapshot: PrinterSnapshot;
+  interlock?: PrinterInterlock;
 }
 
 export interface FleetPrinterTelemetry {

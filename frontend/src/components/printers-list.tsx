@@ -68,6 +68,7 @@ import {
 import { Printer3D } from "@/components/ui/printer-3d";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { PrinterStatusBadge } from "@/components/printer-status-badge";
+import { PrinterInterlockIndicator } from "@/components/printer-interlock-indicator";
 
 const FleetAddJobDialog = lazy(() =>
   import("./fleet-add-job").then((module) => ({ default: module.FleetAddJobDialog })),
@@ -732,6 +733,7 @@ function FleetPrinterCard({
                 </div>
                 <div className="shrink-0">
                   <PrinterStatusBadge status={status} />
+                  <PrinterInterlockIndicator printerId={printer.id} />
                 </div>
               </div>
               <div className="@container/printer-details">

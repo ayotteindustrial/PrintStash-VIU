@@ -136,6 +136,8 @@ const ERROR_MESSAGES = {
   printer_not_found: "This printer no longer exists.",
   printer_offline: "The printer is offline.",
   printer_not_ready: "The printer is not ready. Check its live status.",
+  viu_door_interlock_required: "Open and close the assigned printer door before starting a print.",
+  viu_door_controller_unavailable: "The door controller is unavailable. Contact an administrator.",
   printer_not_idle: "Wait until the printer is idle to use this control.",
   axis_not_homed: "Home this axis before moving it.",
   move_out_of_bounds: "The move would go outside the printer's travel limits.",
