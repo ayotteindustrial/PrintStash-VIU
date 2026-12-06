@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { refreshFleet } from "@/features/printers/queries";
+import { PrinterInterlockIndicator } from "@/components/printer-interlock-indicator";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 
 import { knownUiText } from "@/lib/locale";
@@ -1219,6 +1220,7 @@ export function SendToButtons({
                                     .filter(Boolean)
                                     .join(" · ")}
                                 </span>
+                                <PrinterInterlockIndicator printerId={printer.id} />
                               </span>
                               {preparingModel ? (
                                 <Button

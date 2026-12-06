@@ -59,6 +59,7 @@ from app.modules.printing import (
     printer_address,
     printer_edits,
     production_costing,
+    viu_interlock,
 )
 from app.modules.printing.printer_files import (
     list_printer_files,
@@ -1016,6 +1017,10 @@ async def start_printer_file(
     ):
         raise HTTPException(status_code=409, detail="artifact_format_not_supported")
     await dispatch.require_ready_before_send(provider)
+    try:
+        viu_interlock.require_clearance(printer_id)
+    except viu_interlock.InterlockBlocked as exc:
+        raise HTTPException(status_code=409, detail=exc.code) from exc
 
     if file_row is not None:
         file_id = int(file_row.id)
@@ -1045,6 +1050,7 @@ async def start_printer_file(
     session.refresh(job)
 
     try:
+        await viu_interlock.consume_before_start(printer_id, provider)
         if (
             native_project
             and isinstance(provider, ProjectPrintClient)
@@ -1056,6 +1062,14 @@ async def start_printer_file(
             )
         else:
             await provider.start(payload.remote_filename)
+    except viu_interlock.InterlockBlocked as exc:
+        job.state = PrintJobState.FAILED
+        job.error = exc.code
+        job.finished_at = utcnow()
+        job.production_cost = None
+        session.add(job)
+        session.commit()
+        raise HTTPException(status_code=409, detail=exc.code) from exc
     except ProviderError as exc:
         job.state = PrintJobState.FAILED
         job.error = _provider_action_code(exc)
@@ -1406,6 +1420,7 @@ def printer_status(
     return {
         "printer": _to_read(p, role).model_dump(mode="json"),
         "snapshot": hub.snapshots.get(printer_id, {}),
+        **({"interlock": viu_interlock.status(printer_id)} if viu_interlock.enabled() else {}),
     }
 
 

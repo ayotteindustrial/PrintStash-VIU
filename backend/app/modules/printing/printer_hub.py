@@ -720,6 +720,10 @@ class PrinterHub:
                         session.delete(tool)
             session.commit()
 
+    def snapshot_status(self, printer_id: int) -> PrinterStatus:
+        """Return the current provider snapshot's normalized printer state."""
+        return _derive_printer_status(self.snapshots.get(printer_id, {}))[1]
+
     async def _mark_status(
         self, printer_id: int, status: PrinterStatus, *, error: str | None
     ) -> None:
@@ -756,6 +760,13 @@ class PrinterHub:
             if p is None:
                 return
             prev_status = p.status
+            if status != PrinterStatus.READY:
+                from app.modules.printing import viu_interlock
+
+                viu_interlock.invalidate(
+                    printer_id,
+                    observed_active=status in (PrinterStatus.PRINTING, PrinterStatus.PAUSED),
+                )
             p.status = status
             p.last_seen_at = utcnow()
             p.last_error = error

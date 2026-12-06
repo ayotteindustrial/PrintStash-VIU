@@ -32,7 +32,7 @@ jobs:
           npm install --prefix runtime --omit=dev --no-audit --no-fund node-red@4.1.7 node-red-node-pi-gpio@2.0.8
           runtime/bin/node runtime/node_modules/node-red/red.js --help
           tar -czf bundle/nodered-arm64.tar.gz -C runtime bin node_modules package.json package-lock.json
-          cp scripts/viu/install_nodered.sh scripts/viu/nodered-settings.js scripts/viu/nodered-flows.json scripts/viu/viu-nodered.service bundle/
+          cp scripts/viu/install_nodered.sh scripts/viu/nodered-settings.js scripts/viu/nodered-flows.json scripts/viu/nodered-security.py scripts/viu/nodered-merge-flows.py scripts/viu/viu-nodered.service bundle/
           cd bundle
           sha256sum * > SHA256SUMS
           sha256sum -c SHA256SUMS

@@ -240,6 +240,10 @@ def prepare_process(*, owner: bool) -> PreparedProcess:
     restore_maintenance = (
         inspect_restore_recovery() or migration_maintenance if owner else False
     )
+    if owner:
+        from app.modules.printing import viu_interlock
+
+        viu_interlock.reset_all()
     if owner and not migration_maintenance:
         init_db()
     with get_session_factory().scoped_session() as session:

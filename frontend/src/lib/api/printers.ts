@@ -192,9 +192,9 @@ export function emergencyStopPrinter(id: number): Promise<void> {
   return sendAction(`/api/v1/printers/${id}/emergency_stop`, "POST");
 }
 
-export function getPrinterStatus(id: number): Promise<PrinterStatusResponse> {
+export function getPrinterStatus(id: number, options?: GetJsonOptions): Promise<PrinterStatusResponse> {
   // One-shot live snapshot — always fetch fresh.
-  return getJson<PrinterStatusResponse>(`/api/v1/printers/${id}/status`, {});
+  return getJson<PrinterStatusResponse>(`/api/v1/printers/${id}/status`, options ?? {});
 }
 
 export function listPrinterFiles(id: number, options?: GetJsonOptions): Promise<PrinterFileRead[]> {

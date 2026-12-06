@@ -48,9 +48,9 @@ chown root:"$app_gid" "$map"
 chmod 0640 "$map"
 # Keep secrets in a root-readable Compose env file, not source control.
 envfile=/etc/printstash-viu/backend.env
-printf 'VIU_RFID_READER_SECRET=%s\nVIU_RFID_BROWSER_SECRET=%s\nVIU_RFID_MAP=/viu-rfid/rfid-users.json\nVIU_AUTOMATION_SECRET=%s\n' \
+printf 'VIU_RFID_READER_SECRET=%s\nVIU_RFID_BROWSER_SECRET=%s\nVIU_RFID_MAP=/viu-rfid/rfid-users.json\nVIU_AUTOMATION_SECRET=%s\nVIU_INTERLOCK_SECRET=%s\nVIU_INTERLOCK_ENABLED=1\n' \
   "$(cat /etc/printstash-viu/reader.secret)" "$(cat /etc/printstash-viu/browser.secret)" \
-  "$(cat /etc/printstash-viu/automation.secret)" > "$envfile"
+  "$(cat /etc/printstash-viu/automation.secret)" "$(cat /etc/printstash-viu/interlock.secret)" > "$envfile"
 chmod 0600 "$envfile"
 # Archive must contain this explicitly tagged image; do not pull.
 docker load -i "$image"
