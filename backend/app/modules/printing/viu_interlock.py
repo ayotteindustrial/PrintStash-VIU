@@ -43,7 +43,9 @@ def _db():
                 updated REAL NOT NULL,
                 door_open INTEGER NOT NULL,
                 open_cycle TEXT,
-                cleared INTEGER NOT NULL
+                cleared INTEGER NOT NULL,
+                unlock_id TEXT,
+                start_pending INTEGER NOT NULL DEFAULT 0
             )
         """)
         yield connection
@@ -71,22 +73,31 @@ def reset_all() -> None:
             db.execute("DELETE FROM bay")
 
 
-def invalidate(printer_id: int) -> None:
+def invalidate(printer_id: int, *, observed_active: bool = False) -> None:
     if enabled():
         with _db() as db:
             db.execute(
-                "UPDATE bay SET cleared=0, open_cycle=NULL WHERE printer_id=?",
-                (printer_id,),
+                "UPDATE bay SET cleared=0, open_cycle=NULL, unlock_id=NULL, "
+                "start_pending=CASE WHEN ? THEN 0 ELSE start_pending END WHERE printer_id=?",
+                (int(observed_active), printer_id),
             )
 
 
-def report(printer_id: int, *, epoch: str, seq: int, door_open: bool,
-           access_id: str | None, ready: bool) -> bool:
-    """Return true only on a newly accepted closed-door clearance.
+def report(
+    printer_id: int,
+    *,
+    epoch: str,
+    seq: int,
+    door_open: bool,
+    access_id: str | None,
+    ready: bool,
+    unlock_requested: bool = False,
+) -> bool:
+    """Accept a sequenced door report; return true on newly issued clearance.
 
-    Access IDs identify an authorized opening; the controller repeats the ID
-    on closure. A baseline closed sample must precede the observed opening.
-    Heartbeats cannot recreate consumed clearance.
+    A closed, authorized unlock reservation excludes print starts. Only the
+    matching subsequent open/close cycle can grant a single-use clearance.
+    A consumed start remains reserved until observed active printer state.
     """
     if not enabled():
         raise InterlockBlocked(UNAVAILABLE)
@@ -98,26 +109,35 @@ def report(printer_id: int, *, epoch: str, seq: int, door_open: bool,
             raise InterlockBlocked("viu_controller_sequence_invalid")
         if not same and seq != 0:
             raise InterlockBlocked("viu_controller_baseline_required")
-        fresh = same and _fresh(old, now) and seq == old['seq'] + 1
+        fresh = same and _fresh(old, now) and seq == old["seq"] + 1
+        pending = bool(old is not None and old["start_pending"])
         cleared = False
         cycle = None
-        if fresh and ready:
+        unlock_id = None
+        if fresh and ready and not pending:
             if door_open:
-                if not old["door_open"]:
+                if not old["door_open"] and access_id == old["unlock_id"]:
                     cycle = access_id
-                elif old["open_cycle"] == access_id:
+                elif old["door_open"] and old["open_cycle"] == access_id:
                     cycle = old["open_cycle"]
+            elif unlock_requested and access_id and not old["door_open"]:
+                if old["unlock_id"] in (None, access_id):
+                    unlock_id = access_id
             elif old["door_open"]:
                 cleared = bool(access_id and old["open_cycle"] == access_id)
             else:
                 cleared = bool(old["cleared"])
         db.execute("""
-            INSERT INTO bay VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO bay VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(printer_id) DO UPDATE SET
                 epoch=excluded.epoch, seq=excluded.seq,
                 updated=excluded.updated, door_open=excluded.door_open,
-                open_cycle=excluded.open_cycle, cleared=excluded.cleared
-        """, (printer_id, epoch, seq, now, int(door_open), cycle, int(cleared)))
+                open_cycle=excluded.open_cycle, cleared=excluded.cleared,
+                unlock_id=excluded.unlock_id, start_pending=excluded.start_pending
+        """, (
+            printer_id, epoch, seq, now, int(door_open), cycle, int(cleared),
+            unlock_id, int(pending),
+        ))
         return cleared and not (fresh and old["cleared"])
 
 
@@ -128,11 +148,17 @@ def status(printer_id: int) -> dict:
         with _db() as db:
             row = _row(db, printer_id)
             fresh = _fresh(row, time.monotonic())
-            clear = bool(fresh and not row["door_open"] and row["cleared"])
+            clear = bool(
+                fresh and not row["door_open"] and row["cleared"]
+                and not row["unlock_id"] and not row["start_pending"]
+            )
             return {
                 "enabled": True,
                 "controller_online": fresh,
                 "door_open": bool(row["door_open"]) if fresh else None,
+                "unlock_allowed": bool(fresh and row["unlock_id"] and not row["start_pending"]),
+                "unlock_id": row["unlock_id"] if fresh else None,
+                "start_pending": bool(row is not None and row["start_pending"]),
                 "print_enabled": clear,
                 "reason": None if clear else BLOCKED if fresh else UNAVAILABLE,
             }
@@ -156,9 +182,12 @@ def consume(printer_id: int) -> None:
             row = _row(db, printer_id)
             if not _fresh(row, time.monotonic()):
                 raise InterlockBlocked(UNAVAILABLE)
-            if row["door_open"] or not row["cleared"]:
+            if row["door_open"] or not row["cleared"] or row["unlock_id"] or row["start_pending"]:
                 raise InterlockBlocked()
-            db.execute("UPDATE bay SET cleared=0 WHERE printer_id=?", (printer_id,))
+            db.execute(
+                "UPDATE bay SET cleared=0, start_pending=1 WHERE printer_id=?",
+                (printer_id,),
+            )
     except (OSError, sqlite3.Error) as exc:
         raise InterlockBlocked(UNAVAILABLE) from exc
 

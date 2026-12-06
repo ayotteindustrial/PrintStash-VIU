@@ -50,7 +50,7 @@ from app.modules.identity.auth import (
     verify_access_token,
 )
 from app.modules.printing import viu_interlock
-from app.modules.printing.printer_hub import PrinterHub, _derive_printer_status
+from app.modules.printing.printer_hub import PrinterHub
 from app.runtime.maintenance import (
     begin_mutating_operation,
     end_mutating_operation,
@@ -532,6 +532,7 @@ class InterlockReport(BaseModel):
     controller_epoch: str = Field(min_length=16, max_length=128)
     sequence: int = Field(ge=0, le=2**53 - 1)
     door_open: bool
+    unlock_requested: bool = False
     access_id: str | None = Field(default=None, min_length=16, max_length=128)
 
 
@@ -567,9 +568,10 @@ def report_interlock(
             seq=body.sequence,
             door_open=body.door_open,
             access_id=body.access_id,
+            unlock_requested=body.unlock_requested,
             ready=(
                 printer.status.value == "ready"
-                and _derive_printer_status(hub.snapshots.get(printer_id, {}))[1].value
+                and hub.snapshot_status(printer_id).value
                 == "ready"
             ),
         )
