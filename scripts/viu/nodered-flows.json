@@ -4,7 +4,7 @@
     "type": "tab",
     "label": "VIU bay controller",
     "disabled": false,
-    "info": "Logical output templates only. No physical pins assigned."
+    "info": "Bay interlock, alarm, button and RGB logic. Physical GPIO/WS2812 transport must be configured and tested."
   },
   {
     "id": "viu-poll",
@@ -148,8 +148,8 @@
     "type": "function",
     "z": "viu-tab",
     "name": "Bay rules (logical GPIO)",
-    "func": "// Logical outputs only. Configure physical GPIO nodes separately.\nconst now = Date.now();\nconst BAY_IDS = [1, 3, 4]; // Larry, Curly, Moe; change only after checking printer IDs.\nconst GRANT_MS = 10000;\nconst FEED_MAX_AGE_MS = 5000;\nlet s = context.get(\"controller\") || {\n    bays: Object.fromEntries(BAY_IDS.map(id => [id, {open:null, pressed:false, grant:0, owner:null, warning:false, lock:null, led:null}])),\n    connected:false, received:0, session:null, printers:{},\n    epoch:null, seq:0, alarm:false, buzzer:null, beepUntil:0, beepCount:0\n};\nconst locks=[], leds=[], incidents=[];\nconst log = (kind, bay, userId, reason) => incidents.push({\n    topic:kind, payload:{at:new Date(now).toISOString(), bay, user_id:userId, reason}\n});\nconst fresh = () => s.connected && now - s.received < FEED_MAX_AGE_MS;\nconst authorized = () => fresh() && s.session?.active === true &&\n    Number(s.session.expires_at)*1000 > now;\nconst ready = id => {\n    const p = s.printers[id];\n    return p?.status === \"ready\" && p?.snapshot_present === true;\n};\nconst cancelGrants = reason => {\n    for (const id of BAY_IDS) {\n        const b = s.bays[id];\n        b.grant = 0;\n        if (b.open === true && b.owner !== null && !b.warning) {\n            b.warning = true;\n            log(\"door_open_at_session_end\",id,b.owner,reason);\n        }\n    }\n};\nif (msg.topic === \"status\") {\n    const wasAuthorized = authorized();\n    const oldUser = s.session?.user_id;\n    const p = msg.payload;\n    if (p && p.connected !== false && typeof p.epoch === \"string\" &&\n        Number.isInteger(p.sequence) && Array.isArray(p.events) &&\n        Array.isArray(p.printers) && p.session) {\n        const sameStream = s.connected && s.epoch === p.epoch;\n        if (!sameStream) {\n            cancelGrants(\"feed_restart\");\n            s.seq = p.sequence; // Never replay old unlock or buzzer events.\n        } else {\n            if (p.events.length && p.events[0].seq > s.seq + 1) cancelGrants(\"event_gap\");\n            for (const e of p.events.filter(e => e.seq > s.seq)) {\n                if (e.kind === \"session_end\") cancelGrants(e.reason);\n                if (e.kind === \"auth_success\" || e.kind === \"auth_failure\") {\n                    s.beepCount = e.kind === \"auth_success\" ? 1 : 3;\n                    s.beepUntil = now + s.beepCount * 240;\n                }\n            }\n            s.seq = p.sequence;\n        }\n        s.epoch = p.epoch;\n        s.connected = true;\n        s.received = now;\n        s.session = p.session;\n        s.printers = Object.fromEntries(p.printers.map(printer => [printer.id,printer]));\n        if ((wasAuthorized && !authorized()) || (oldUser != null && oldUser !== p.session.user_id))\n            cancelGrants(\"session_changed\");\n    } else {\n        s.connected = false;\n        s.session = null;\n        cancelGrants(\"feed_unavailable\");\n    }\n}\nif (!authorized()) cancelGrants(\"session_inactive\");\nconst id = Number(msg.bay);\nconst b = s.bays[id];\nif (BAY_IDS.includes(id) && b && typeof msg.payload === \"boolean\") {\n    if (msg.topic === \"door\") {\n        const prior = b.open;\n        b.open = msg.payload;\n        if (b.open && prior !== true) {\n            if (!authorized() || !b.grant || now >= b.grant) {\n                s.alarm = true;\n                log(\"unauthorized_open\",id,s.session?.user_id ?? null,\"no_valid_unlock\");\n            } else {\n                b.owner = s.session.user_id;\n                log(\"authorized_open\",id,b.owner,\"button\");\n            }\n        } else if (!b.open && prior === true) {\n            log(\"door_closed\",id,b.owner,null);\n            b.grant = 0;\n            b.owner = null;\n            b.warning = false;\n        }\n    }\n    if (msg.topic === \"button\") {\n        if (msg.payload && !b.pressed && authorized() && ready(id) &&\n            b.open === false && !s.alarm) {\n            b.grant = now + GRANT_MS;\n            b.owner = s.session.user_id;\n            log(\"unlock_requested\",id,b.owner,null);\n        }\n        b.pressed = msg.payload;\n    }\n}\nif (msg.topic === \"alarm_reset\" && BAY_IDS.every(id => s.bays[id].open === false)) {\n    s.alarm = false;\n    log(\"alarm_reset\",null,null,null);\n}\nfor (const id of BAY_IDS) {\n    const b = s.bays[id];\n    if (!authorized() || !ready(id) || s.alarm || (b.open !== true && now >= b.grant)) b.grant = 0;\n    const unlock = authorized() && ready(id) && !s.alarm && b.grant > 0 &&\n        (now < b.grant || b.open === true);\n    const available = authorized() && ready(id) && !s.alarm && b.open === false;\n    if (b.lock !== unlock) { b.lock = unlock; locks.push({topic:\"lock\",bay:id,payload:unlock}); }\n    if (b.led !== available) { b.led = available; leds.push({topic:\"led\",bay:id,payload:available}); }\n}\nconst warning = BAY_IDS.some(id => s.bays[id].warning && s.bays[id].open === true);\nlet sound = false;\nif (s.alarm || warning) sound = Math.floor(now / 500) % 2 === 0;\nelse if (now < s.beepUntil) {\n    const elapsed = now - (s.beepUntil - s.beepCount * 240);\n    sound = elapsed % 240 < 120;\n}\nconst buzzer = s.buzzer === sound ? null : {topic:\"buzzer\",payload:sound};\ns.buzzer = sound;\ncontext.set(\"controller\",s);\nreturn [locks.length ? locks : null,leds.length ? leds : null,buzzer,incidents.length ? incidents : null];",
-    "outputs": 4,
+    "func": "// Logical I/O. Configure GPIO polarity, pins and WS2812 transport separately.\nconst now = Date.now();\nconst BAY_IDS = [1, 3, 4];\nconst LED_COUNTS = Object.fromEntries(BAY_IDS.map(id => {\n    const count = Number(env.get(\"VIU_LED_COUNT_\" + id) || 0);\n    return [id, Number.isInteger(count) && count >= 0 && count <= 2048 ? count : 0];\n}));\nconst GRANT_MS = 10000, HEARTBEAT_MS = 1000, MAX_AGE = 5000, ACK_LIMIT = 2000;\nconst randomId = () => global.get(\"viuCrypto\").randomUUID();\nconst blank = () => ({open:null, pressed:false, grant:0, requested:0, owner:null,\n    cycle:null, accessed:false, openedAt:0, acknowledged:false, timeoutWarning:false,\n    lock:null, led:null, strip:null, epoch:randomId(), seq:0, queue:[], flight:null,\n    lastSent:0, ackAt:null, backend:null});\nlet s = context.get(\"controller\") || {\n    bays:Object.fromEntries(BAY_IDS.map(id=>[id,blank()])),\n    connected:false, received:0, session:null, printers:{}, epoch:null, seq:0,\n    alarm:false, buzzer:null, beeps:[], beepStart:null\n};\nconst locks=[], leds=[], incidents=[], strips=[], reports=[], security=[];\nconst log = (kind,bay,user,reason) => incidents.push({topic:kind,\n    payload:{at:new Date(now).toISOString(),bay,user_id:user,reason}});\nconst fresh = () => s.connected && now - s.received < MAX_AGE;\nconst authorized = () => fresh() && s.session?.active === true &&\n    Number(s.session.expires_at)*1000 > now;\nconst ready = id => fresh() && s.printers[id]?.status === \"ready\" &&\n    s.printers[id]?.snapshot_present === true;\nconst reportHealthy = b => b.ackAt !== null && now-b.ackAt < ACK_LIMIT &&\n    b.backend?.enabled === true && b.backend?.controller_online === true;\nconst resetReport = b => {\n    b.epoch=randomId(); b.seq=0; b.queue=[]; b.flight=null;\n    b.lastSent=0; b.ackAt=null; b.backend=null;\n    b.grant=0; b.requested=0; b.cycle=null; b.accessed=false;\n};\nconst enqueue = (id,b,urgent=false) => {\n    if (!fresh() || b.open === null) return;\n    const pending = !b.open && !!b.cycle && !!(b.requested || b.grant);\n    const body={server_epoch:s.epoch,controller_epoch:b.epoch,sequence:b.seq++,\n        door_open:b.open,unlock_requested:pending,access_id:b.cycle};\n    b.queue.push({body,at:now});\n    b.lastSent=now;\n};\nconst cancel = (id,b,reason,timeout=false) => {\n    const hadGrant=!!(b.grant || b.requested);\n    b.grant=0; b.requested=0;\n    if (!b.open) {b.cycle=null; b.accessed=false;}\n    if (hadGrant && b.open !== null) enqueue(id,b,true);\n    if (timeout && b.open && !b.timeoutWarning) {\n        b.timeoutWarning=true;\n        log(\"door_open_at_session_end\",id,b.owner,reason);\n    }\n};\nif (msg.topic === \"status\") {\n    const p=msg.payload, priorUser=s.session?.user_id;\n    if (p && p.connected !== false && typeof p.epoch === \"string\" &&\n        Number.isInteger(p.sequence) && Array.isArray(p.events) &&\n        Array.isArray(p.printers) && p.session) {\n        const same=fresh() && s.epoch===p.epoch;\n        if (!same) {\n            for (const id of BAY_IDS) resetReport(s.bays[id]);\n            s.seq=p.sequence;\n        } else {\n            if (p.events.length && p.events[0].seq>s.seq+1)\n                for (const id of BAY_IDS) resetReport(s.bays[id]);\n            for (const e of p.events.filter(e=>e.seq>s.seq)) {\n                if (e.kind===\"session_end\")\n                    for (const id of BAY_IDS) cancel(id,s.bays[id],e.reason,true);\n                if (e.kind===\"auth_success\" || e.kind===\"auth_failure\") {\n                    const count=e.kind===\"auth_success\"?1:3;\n                    if (s.beeps.length<8) s.beeps.push(count);\n                }\n            }\n            s.seq=p.sequence;\n        }\n        s.epoch=p.epoch; s.connected=true; s.received=now;\n        s.session=p.session;\n        s.printers=Object.fromEntries(p.printers.map(p=>[p.id,p]));\n        if (priorUser!=null && priorUser!==p.session.user_id)\n            for (const id of BAY_IDS) cancel(id,s.bays[id],\"session_changed\",true);\n    } else {\n        s.connected=false; s.session=null;\n        for (const id of BAY_IDS) { cancel(id,s.bays[id],\"feed_lost\",true); resetReport(s.bays[id]); }\n    }\n}\nif (!fresh()) {\n    if (s.connected) {\n        s.connected=false;\n        for (const id of BAY_IDS) { cancel(id,s.bays[id],\"feed_stale\",true); resetReport(s.bays[id]); }\n    }\n}\nif (!authorized()) for (const id of BAY_IDS) {\n    const b=s.bays[id];\n    cancel(id,b,\"session_inactive\",b.open===true && b.owner!==null);\n}\nconst id=Number(msg.bay), b=s.bays[id];\nif (b && msg.topic===\"report_result\") {\n    const f=b.flight;\n    if (f && msg.controller_epoch===b.epoch && msg.sequence===f.body.sequence) {\n        b.flight=null;\n        if (msg.ok===true && msg.payload?.enabled===true &&\n            msg.payload?.controller_online===true && now-f.at<ACK_LIMIT) {\n            b.ackAt=now; b.backend=msg.payload;\n            if (f.body.unlock_requested && b.requested && !b.open &&\n                b.cycle===f.body.access_id && msg.payload.unlock_allowed===true &&\n                msg.payload.unlock_id===b.cycle && authorized() && ready(id) && !s.alarm) {\n                b.grant=now+GRANT_MS; b.requested=0;\n                log(\"unlock_granted\",id,b.owner,null);\n            } else if (f.body.unlock_requested && b.requested &&\n                       b.cycle===f.body.access_id) {\n                cancel(id,b,\"unlock_denied\");\n            }\n        } else {\n            log(\"controller_report_failed\",id,b.owner,null);\n            resetReport(b);\n        }\n    }\n}\nif (b && typeof msg.payload===\"boolean\") {\n    if (msg.topic===\"door\" && b.open!==msg.payload) {\n        const prior=b.open;\n        b.open=msg.payload;\n        if (b.open) {\n            b.openedAt=now; b.acknowledged=false; b.timeoutWarning=false;\n            if (prior===false && authorized() && ready(id) && b.grant>now && b.cycle &&\n                reportHealthy(b) && b.lock===true) {\n                b.accessed=true;\n                log(\"authorized_open\",id,b.owner,null);\n            } else {\n                b.cycle=null; b.accessed=false; b.grant=0; b.requested=0;\n                s.alarm=true;\n                log(\"unauthorized_open\",id,s.session?.user_id??null,\"no_valid_unlock\");\n                // Only validated integers are passed to the fixed Python command.\n                const actor=Number.isSafeInteger(s.session?.user_id)?s.session.user_id:0;\n                security.push({topic:\"security_trigger\",payload:id+\" \"+actor+\" \"+now});\n            }\n            enqueue(id,b,true);\n        } else {\n            b.grant=0; b.requested=0;\n            if (!b.accessed) b.cycle=null;\n            enqueue(id,b,true); // preserve the authorized cycle ID on closure\n            b.cycle=null; b.accessed=false; b.owner=null;\n            b.openedAt=0; b.acknowledged=false; b.timeoutWarning=false;\n            if (prior===true) log(\"door_closed\",id,null,null);\n        }\n    }\n    if (msg.topic===\"button\") {\n        if (msg.payload && !b.pressed) {\n            if (b.open) b.acknowledged=true;\n            else if (b.open===false && authorized() && ready(id) && !s.alarm &&\n                reportHealthy(b) && !b.backend?.start_pending && !s.printers[id]?.interlock?.start_pending &&\n                !b.grant && !b.requested) {\n                b.requested=now; b.cycle=randomId(); b.owner=s.session.user_id;\n                enqueue(id,b,true);\n            }\n        }\n        b.pressed=msg.payload;\n    }\n}\nif (msg.topic===\"alarm_reset\" && BAY_IDS.every(id=>s.bays[id].open===false)) {\n    s.alarm=false; log(\"alarm_reset\",null,null,null);\n}\nconst blink = Math.floor(now/500)%2===0;\nfor (const id of BAY_IDS) {\n    const b=s.bays[id], p=s.printers[id];\n    if (b.flight && now-b.flight.at>=ACK_LIMIT || b.queue.length>16 ||\n        b.queue.length && now-b.queue[0].at>=ACK_LIMIT) resetReport(b);\n    if (!ready(id) || s.alarm || !authorized() ||\n        b.grant && now>=b.grant || b.requested && now-b.requested>=ACK_LIMIT ||\n        b.grant && !reportHealthy(b)) cancel(id,b,\"grant_revoked\");\n    if (fresh() && b.open!==null && now-b.lastSent>=HEARTBEAT_MS) enqueue(id,b);\n    if (fresh() && !b.flight && b.queue.length) {\n        const f=b.queue.shift(); b.flight=f;\n        reports.push({topic:\"interlock_report\",bay:id,controller_epoch:b.epoch,\n            sequence:f.body.sequence,payload:f.body});\n    }\n    const printEnabled = p?.interlock?.print_enabled===true && b.open===false &&\n        reportHealthy(b) && b.backend?.print_enabled===true && !b.grant && !b.requested;\n    const unlock = authorized() && ready(id) && !s.alarm && reportHealthy(b) &&\n        b.grant>now;\n    const available = authorized() && ready(id) && !s.alarm && b.open===false &&\n        reportHealthy(b) && !b.backend?.start_pending && !p?.interlock?.start_pending;\n    const led=!!(available && (printEnabled || blink));\n    if (b.lock!==unlock) {b.lock=unlock; locks.push({topic:\"lock\",bay:id,payload:unlock});}\n    if (b.led!==led) {b.led=led; leds.push({topic:\"led\",bay:id,payload:led});}\n    let mode=\"off\", color=[0,0,0], filled=LED_COUNTS[id];\n    if (fresh() && p?.snapshot_present) {\n        if (p.status===\"error\") {mode=\"error\"; if(blink)color=[255,0,0];}\n        else if(p.status===\"paused\"){mode=\"paused\";color=[255,255,0];}\n        else if(b.open===true || (p.status===\"ready\" && !printEnabled)){\n            mode=\"awaiting_access\";if(blink)color=[255,255,255];\n        } else if(p.status===\"printing\"){\n            mode=\"printing\";color=[0,0,255];\n            const progress=typeof p.print_progress===\"number\" && Number.isFinite(p.print_progress)\n                ? Math.max(0,Math.min(1,p.print_progress)):0;\n            filled=Math.floor(LED_COUNTS[id]*progress);\n        } else if(p.status===\"ready\" && printEnabled){mode=\"ready\";color=[0,255,0];}\n    }\n    const signature=JSON.stringify([mode,color,filled,LED_COUNTS[id]]);\n    if(b.strip!==signature){\n        b.strip=signature;\n        strips.push({topic:\"strip\",bay:id,mode,led_count:LED_COUNTS[id],led_filled:filled,\n            payload:Array.from({length:LED_COUNTS[id]},(_,i)=>i<filled?[...color]:[0,0,0])});\n    }\n}\nconst warning=BAY_IDS.some(id=>{\n    const b=s.bays[id];\n    return b.open===true && (b.timeoutWarning || (!b.acknowledged && now-b.openedAt>=60000));\n});\nlet sound=false;\nif (s.alarm || warning) {\n    sound=blink; s.beeps=[]; s.beepStart=null;\n} else {\n    if (s.beeps.length && s.beepStart===null) s.beepStart=now;\n    if (s.beeps.length && now-s.beepStart>=s.beeps[0]*400) {\n        s.beeps.shift();s.beepStart=s.beeps.length?now:null;\n    }\n    if(s.beeps.length) sound=(now-s.beepStart)%400<200;\n}\nconst buzzer=s.buzzer===sound?null:{topic:\"buzzer\",payload:sound};\ns.buzzer=sound;context.set(\"controller\",s);\nreturn [locks.length?locks:null,leds.length?leds:null,buzzer,\n    incidents.length?incidents:null,strips.length?strips:null,\n    reports.length?reports:null,security.length?security:null];",
+    "outputs": 7,
     "noerr": 0,
     "initialize": "context.set('controller', null);",
     "finalize": "",
@@ -158,7 +158,10 @@
       "unlock requests",
       "button LEDs",
       "buzzer",
-      "incident log"
+      "incident log",
+      "RGB pixels",
+      "interlock reports",
+      "security trigger"
     ],
     "x": 490,
     "y": 240,
@@ -175,6 +178,15 @@
       ],
       [
         "viu-log"
+      ],
+      [
+        "viu-strip"
+      ],
+      [
+        "viu-interlock-request"
+      ],
+      [
+        "viu-security"
       ]
     ]
   },
@@ -239,6 +251,124 @@
     "targetType": "msg",
     "x": 800,
     "y": 320,
+    "wires": []
+  },
+  {
+    "id": "viu-strip",
+    "type": "link out",
+    "z": "viu-tab",
+    "name": "WS2812 RGB arrays (driver TBD)",
+    "mode": "link",
+    "links": [],
+    "x": 780,
+    "y": 360,
+    "wires": []
+  },
+  {
+    "id": "viu-interlock-request",
+    "type": "function",
+    "z": "viu-tab",
+    "name": "Interlock write credential",
+    "func": "msg.headers={\"X-VIU-Interlock-Secret\":env.get(\"VIU_INTERLOCK_SECRET\"),\"Content-Type\":\"application/json\"};\nmsg.url=\"http://127.0.0.1:3000/api/v1/auth/rfid/automation/interlock/\"+msg.bay;\nreturn msg;",
+    "outputs": 1,
+    "noerr": 0,
+    "x": 780,
+    "y": 400,
+    "wires": [
+      [
+        "viu-interlock-http"
+      ]
+    ]
+  },
+  {
+    "id": "viu-interlock-http",
+    "type": "http request",
+    "z": "viu-tab",
+    "name": "Report door / reserve unlock",
+    "method": "POST",
+    "ret": "obj",
+    "url": "",
+    "persist": false,
+    "senderr": false,
+    "headers": [],
+    "x": 1030,
+    "y": 400,
+    "wires": [
+      [
+        "viu-interlock-response"
+      ]
+    ]
+  },
+  {
+    "id": "viu-interlock-catch",
+    "type": "catch",
+    "z": "viu-tab",
+    "name": "Report failure",
+    "scope": [
+      "viu-interlock-http"
+    ],
+    "uncaught": false,
+    "x": 1020,
+    "y": 460,
+    "wires": [
+      [
+        "viu-interlock-response"
+      ]
+    ]
+  },
+  {
+    "id": "viu-interlock-response",
+    "type": "function",
+    "z": "viu-tab",
+    "name": "Report acknowledgement",
+    "func": "return {topic:\"report_result\",bay:msg.bay,controller_epoch:msg.controller_epoch,\nsequence:msg.sequence,ok:msg.statusCode===200,payload:msg.statusCode===200?msg.payload:null};",
+    "outputs": 1,
+    "noerr": 0,
+    "x": 1240,
+    "y": 400,
+    "wires": [
+      [
+        "viu-controller"
+      ]
+    ]
+  },
+  {
+    "id": "viu-security",
+    "type": "exec",
+    "z": "viu-tab",
+    "command": "/usr/bin/python3 /opt/viu-nodered/security.py",
+    "addpay": "payload",
+    "append": "",
+    "useSpawn": "false",
+    "timer": "5",
+    "winHide": false,
+    "oldrc": false,
+    "name": "Security hook (stub)",
+    "x": 820,
+    "y": 520,
+    "wires": [
+      [
+        "viu-security-log"
+      ],
+      [
+        "viu-security-log"
+      ],
+      []
+    ]
+  },
+  {
+    "id": "viu-security-log",
+    "type": "debug",
+    "z": "viu-tab",
+    "name": "Security hook output",
+    "active": true,
+    "tosidebar": true,
+    "console": true,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 1080,
+    "y": 520,
     "wires": []
   }
 ]

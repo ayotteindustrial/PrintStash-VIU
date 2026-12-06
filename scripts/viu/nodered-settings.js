@@ -4,6 +4,7 @@ module.exports = {
     httpNodeRoot: false,
     httpRequestTimeout: 3000,
     flowFile: "flows.json",
+    functionGlobalContext: { viuCrypto: require("node:crypto") },
     contextStorage: { default: { module: "memory" } },
     adminAuth: {
         type: "credentials",
